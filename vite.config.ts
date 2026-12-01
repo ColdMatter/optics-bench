@@ -8,7 +8,7 @@ export default defineConfig({
   plugins: [viteSingleFile()],
   test: {
     projects: [
-      { extends: true, test: { name: 'unit', environment: 'jsdom', exclude: [...timingTests, '**/node_modules/**'] } },
+      { extends: true, test: { name: 'unit', environment: 'jsdom', exclude: [...timingTests, '**/node_modules/**', '**/.venv/**'] } },
       { extends: true, test: { name: 'timing', environment: 'node', include: timingTests, sequence: { groupOrder: 1 } } },
     ],
   },
