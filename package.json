@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:python": "rolldown src/pythonApi.ts --format iife --file python/optics_bench/engine.js",
     "test": "vitest run",
     "e2e": "npm run build && node e2e/smoke.mjs",
     "readme-images": "npm run build && node scripts/readme-images.mjs",

@@ -86,6 +86,10 @@ npx rolldown my-script.ts --platform node --format esm --file node_modules/.cach
 
 The script can live outside the repo if it imports `src/engine/…` by absolute path. Use this for one-off studies, such as solving for a camera position or comparing lens orientations. Don't use it as a substitute for unit tests.
 
+## The Python package (`python/`)
+
+`src/pythonApi.ts` is the engine as Python sees it: JSON text in and out through one `opticsBench.call(name, argsJson)`, each call parsing the setup with `parseSetup`. `npm run build:python` bundles it (IIFE) into `python/optics_bench/engine.js`, which is committed and run by `optics_bench` in an embedded V8 (`mini-racer`). `tests/pythonBundle.test.ts` fails while the committed bundle differs from a fresh build, so **after any engine change run `npm run build:python`** and commit the bundle with it. The embedded V8 has no `performance` or `crypto`: `pythonApi.ts` supplies `performance.now` for the solver, and nothing it calls may use `newId`. A new readout goes in `calls` in `pythonApi.ts` and as a method on `Setup` (`python/optics_bench/_setup.py`), with its row in the README's Python table. Python tests: `cd python && uv run pytest`.
+
 ## Where to look
 
 | Symptom | Start at |
