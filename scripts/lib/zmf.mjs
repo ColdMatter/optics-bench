@@ -1,10 +1,19 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2012 Robert Jördens (rayopt's ZMF reader, which this file ports)
+// Copyright © 2026, Imperial College London
+//
+// Unlike the rest of this repository (BSD 3-Clause, see LICENSE), this file is licensed under the
+// GNU Lesser General Public License, version 3 or (at your option) any later version: see
+// LICENSES/LGPL-3.0-or-later.txt, which builds on LICENSES/GPL-3.0-or-later.txt. It comes with
+// no warranty.
+//
 // Reads a Zemax lens catalogue (.ZMF): a uint32 version (1001), then one record per lens. Each
 // record is a 144-byte header (the part number as a 100-byte NUL-padded string, seven uint32s, of
 // which the last is the data length, then two doubles: effective focal length and entrance pupil
 // diameter) followed by the lens's .zmx text, obfuscated with a key derived from those two
-// doubles. The scheme is not published by Zemax. deobfuscate() is a port of zmf_obfuscate in
-// rayopt (rayopt/zemax.py, https://github.com/jordens/rayopt), copyright 2012 Robert Jördens,
-// LGPL-3.0; it is checked here by every record decoding to a parseable .zmx.
+// doubles. The scheme is not published by Zemax. readZmf() and deobfuscate() port zmf_read and
+// zmf_obfuscate from rayopt (rayopt/zemax.py, https://github.com/jordens/rayopt); the result is
+// checked here by every record decoding to a parseable .zmx.
 
 const HEADER_BYTES = 144;
 const NAME_BYTES = 100;
