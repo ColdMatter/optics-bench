@@ -1,6 +1,6 @@
 # Optics bench simulator
 
-A standalone 2D optics bench simulator that runs in the browser. `npm run build` produces a single `dist/index.html` that opens from disk with no server. **[Open it in your browser](https://coldmatter.github.io/optics-bench/)**: the latest `main`, nothing to install. It was written for the CaF/Rb tweezer experiments in the ColdMatter group but has no dependency on their lab software.
+A standalone 2D optics bench simulator that runs in the browser. `npm run build` produces a single `dist/index.html` that opens from disk with no server. **[Open it in your browser](https://coldmatter.github.io/optics-bench/)**: the latest `main`, nothing to install. It was written for the CaF/Rb tweezer experiments in the ColdMatter group but has no dependency on their lab software. It is modelled on Jérôme Lodewyck's [GaussianBeam](https://gaussianbeam.sourceforge.net/), with real lenses traced surface by surface added to its Gaussian beam view ([Acknowledgements](#acknowledgements)).
 
 ![The app on its default bench: a point source at 780 and 852 nm relayed by two achromats onto a screen, with a Gaussian beam expanded by two ideal lenses upstream. Below the bench are the elements table, the selected achromat's properties, the readouts with the focal shift between the wavelengths, and the focal-shift plot.](images/app.png)
 
@@ -206,3 +206,10 @@ Example:
   "glasses": {}
 }
 ```
+
+## Acknowledgements
+
+- **[GaussianBeam](https://gaussianbeam.sourceforge.net/)** by Jérôme Lodewyck (GPL v2) inspired this app: optics placed and dragged on a table-top view of one axis, the Gaussian beam drawn as its ±w(z) envelope, and lens positions solved for a target beam. No code was taken from it.
+- **[rayopt](https://github.com/jordens/rayopt)** by Robert Jördens (LGPL-3.0): `scripts/lib/zmf.mjs` decodes Zemax `.ZMF` lens catalogues with a JavaScript port of rayopt's `zmf_obfuscate` (`rayopt/zemax.py`). It is used only to build `src/data/thorlabs-catalogue.json` and is not part of the app.
+- **[refractiveindex.info database](https://github.com/polyanskiy/refractiveindex.info-database)** (CC0) by Mikhail Polyanskiy: every bundled glass ([Glass data](#glass-data)).
+- **Thorlabs** and **asphericon**: the bundled lens prescriptions come from their published Zemax files, and Thorlabs' focal-shift plots are used to check the tracer ([Lens catalogue](#lens-catalogue)).
