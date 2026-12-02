@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1386" height="332" viewBox="0 0 1386 332">
+<defs><clipPath id="frame"><rect width="1386" height="332"/></clipPath><clipPath id="clip1"><path d="M479.33 284L479.33 36L471.33 36L471.33 284Z"/></clipPath></defs>
+<g clip-path="url(#frame)" stroke-miterlimit="10">
+<rect width="1386" height="332" fill="#ffffff"/>
+<path d="M0 160.5L1386 160.5" fill="none" stroke="#a3aab4" stroke-width="1" stroke-dasharray="14 4 3 4"/>
+<path d="M479.33 284L479.33 36L471.33 36L471.33 284Z" fill="#ffffff"/>
+<g clip-path="url(#clip1)">
+<path d="M465.33 6L485.33 26M465.33 11L485.33 31M465.33 16L485.33 36M465.33 21L485.33 41M465.33 26L485.33 46M465.33 31L485.33 51M465.33 36L485.33 56M465.33 41L485.33 61M465.33 46L485.33 66M465.33 51L485.33 71M465.33 56L485.33 76M465.33 61L485.33 81M465.33 66L485.33 86M465.33 71L485.33 91M465.33 76L485.33 96M465.33 81L485.33 101M465.33 86L485.33 106M465.33 91L485.33 111M465.33 96L485.33 116M465.33 101L485.33 121M465.33 106L485.33 126M465.33 111L485.33 131M465.33 116L485.33 136M465.33 121L485.33 141M465.33 126L485.33 146M465.33 131L485.33 151M465.33 136L485.33 156M465.33 141L485.33 161M465.33 146L485.33 166M465.33 151L485.33 171M465.33 156L485.33 176M465.33 161L485.33 181M465.33 166L485.33 186M465.33 171L485.33 191M465.33 176L485.33 196M465.33 181L485.33 201M465.33 186L485.33 206M465.33 191L485.33 211M465.33 196L485.33 216M465.33 201L485.33 221M465.33 206L485.33 226M465.33 211L485.33 231M465.33 216L485.33 236M465.33 221L485.33 241M465.33 226L485.33 246M465.33 231L485.33 251M465.33 236L485.33 256M465.33 241L485.33 261M465.33 246L485.33 266M465.33 251L485.33 271M465.33 256L485.33 276M465.33 261L485.33 281M465.33 266L485.33 286M465.33 271L485.33 291M465.33 276L485.33 296M465.33 281L485.33 301M465.33 286L485.33 306M465.33 291L485.33 311" fill="none" stroke="#6a717c" stroke-width="0.75"/>
+<path d="M479.33 284L479.33 201.85L471.33 201.85L471.33 284Z" fill="#b26a00" fill-opacity="0.55"/>
+<path d="M479.33 116.6L479.33 36L471.33 36L471.33 116.6Z" fill="#b26a00" fill-opacity="0.55"/>
+</g>
+<path d="M479.33 284L479.33 36L471.33 36L471.33 284Z" fill="none" stroke="#b26a00" stroke-width="1.25"/>
+<path d="M911.5 0L911.5 332" fill="none" stroke="#3d4754" stroke-width="1.5" stroke-dasharray="6 4"/>
+<path d="M40 256.62L475.33 256.62M40 242.82L475.33 242.82M40 229.02L475.33 229.02M40 215.21L475.33 215.21M40 201.41L475.33 201.41L910.67 159.95L1346 118.48M40 187.61L475.33 187.61L910.67 159.98L1346 132.36M40 173.8L475.33 173.8L910.67 160L1346 146.19M40 160L475.33 160L910.67 160L1346 160M40 146.2L475.33 146.2L910.67 160L1346 173.81M40 132.39L475.33 132.39L910.67 160.02L1346 187.64M40 118.59L475.33 118.59L910.67 160.05L1346 201.52M40 104.79L475.33 104.79M40 90.98L475.33 90.98M40 77.18L475.33 77.18M40 63.38L475.33 63.38" fill="none" stroke="#7950f2" stroke-opacity="0.6" stroke-width="1" stroke-linejoin="round"/>
+<path d="M40 256.62L40 63.38" fill="none" stroke="#1d2127" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="475.33" y="30" text-anchor="middle" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, sans-serif" font-size="11" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">SLM</text>
+<text x="475.33" y="30" text-anchor="middle" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, sans-serif" font-size="11" fill="#1d2127">SLM</text>
+<text x="910.67" y="13" text-anchor="middle" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, sans-serif" font-size="11" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">Focal plane</text>
+<text x="910.67" y="13" text-anchor="middle" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, sans-serif" font-size="11" fill="#1d2127">Focal plane</text>
+<text x="40" y="57.38" text-anchor="middle" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, sans-serif" font-size="11" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">Beam</text>
+<text x="40" y="57.38" text-anchor="middle" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, sans-serif" font-size="11" fill="#1d2127">Beam</text>
+<rect x="1281.44" y="10" width="94.56" height="24" fill="#ffffff" fill-opacity="0.88"/>
+<rect x="1281.5" y="10.5" width="95" height="24" fill="none" stroke="#d6dae0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1289.44" y="20" width="18" height="4" fill="#7950f2"/>
+<text x="1313.44" y="24.86" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, sans-serif" font-size="11" fill="#1d2127">852 nm IR</text>
+<path d="M14.5 278.29L14.5 310.5L101.57 310.5M101.57 307.5L101.57 313.5M11.5 278.29L17.5 278.29" fill="none" stroke="#6a717c" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="58.03" y="322.86" text-anchor="middle" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, sans-serif" font-size="11" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">z 10 mm</text>
+<text x="58.03" y="322.86" text-anchor="middle" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, sans-serif" font-size="11" fill="#6a717c">z 10 mm</text>
+<text x="19.5" y="297.26" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, sans-serif" font-size="11" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">y 2 mm</text>
+<text x="19.5" y="297.26" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, sans-serif" font-size="11" fill="#6a717c">y 2 mm</text>
+</g>
+</svg>
