@@ -2,9 +2,9 @@
 
 A standalone 2D optics bench simulator that runs in the browser. `npm run build` produces a single `dist/index.html` that opens from disk with no server. **[Open it in your browser](https://coldmatter.github.io/optics-bench/)**: the latest `main`, nothing to install. It was written for the CaF/Rb tweezer experiments in the ColdMatter group but has no dependency on their lab software.
 
-![The app with the CaF/Rb tweezer imaging path open: 606 and 780 nm light from the atoms through an asphere, a spatial-filter telescope with an iris, and an objective to the camera. Below the bench are the elements table, the iris's properties, the readouts with the 114 mm focal shift between the wavelengths, and the focal-shift plot.](images/app.png)
+![The app on its default bench: a point source at 780 and 852 nm relayed by two achromats onto a screen, with a Gaussian beam expanded by two ideal lenses upstream. Below the bench are the elements table, the selected achromat's properties, the readouts with the focal shift between the wavelengths, and the focal-shift plot.](images/app.png)
 
-*`examples/tweezer-imaging/caf-606nm-camera-at-rb-focus.json`: 606 nm light focuses about 110 mm before the camera, which is set for 780 nm.*
+*The bench a first visit opens with. **Examples** loads the others.*
 
 ## What it does
 
@@ -70,7 +70,7 @@ A local catalogue file is `{ "version": 1, "lenses": [ { "prescription": …, "s
 
 ## Examples
 
-`examples/basics/` is a numbered series of small setups, each demonstrating one feature (sources, lens orientation, chromatic focus, apertures, screens, SLM terms, warnings, the solver), with something to try in each. `examples/tweezer-imaging/` models chromatic aberration in the CaF/Rb tweezer imaging path. `examples/README.md` describes them all.
+`examples/basics/` is a numbered series of small setups, each demonstrating one feature (sources, lens orientation, chromatic focus, apertures, screens, SLM terms, warnings, the solver), with something to try in each. The **Examples** menu in the app opens any of them, and `examples/README.md` describes them all.
 
 | | |
 | --- | --- |

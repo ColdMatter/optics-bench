@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { refractiveIndex, makeGlassLookup } from '../src/engine/glass';
 import { focusPerWavelength, focusShiftCurve, lensFocalDistances, screenMagnifications, screenStats } from '../src/engine/focus';
 import { parseSetup } from '../src/engine/io';
-import rbImaging from '../examples/tweezer-imaging/rb-780nm-imaging.json?raw';
+import modelledAsphere from './fixtures/modelled-asphere.json?raw';
 import { traceSetup } from '../src/engine/trace';
 import type {
   Aperture,
@@ -197,8 +197,8 @@ describe('lensFocalDistances', () => {
     expect(curvedFirst!.frontBestMm).toBeCloseTo(flatFirst!.backBestMm!, 9);
   });
 
-  test('the modelled AHL15-12 asphere has the working distances of the lab note', () => {
-    const s = parseSetup(rbImaging);
+  test('an asphere modelled for a perfect 780 nm focus keeps its design working distances', () => {
+    const s = parseSetup(modelledAsphere);
     const asphere = s.optics.find((o): o is CatalogueLens => o.kind === 'lens' && o.label === 'Asphere')!;
     const [r606, r780, r852] = lensFocalDistances(asphere, [606, 780, 852], s.glasses);
     expect(r606!.frontMm).toBeCloseTo(8.87, 3);

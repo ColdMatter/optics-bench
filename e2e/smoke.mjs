@@ -184,6 +184,14 @@ await step('without a native save dialog, Save asks for a name and downloads', a
   assert.equal(download.suggestedFilename(), 'my bench.json');
 });
 
+await step('the Examples menu opens a bundled example', async () => {
+  await page.getByRole('button', { name: 'Examples' }).click();
+  await page.getByRole('menuitem', { name: '7. Off-axis 4f relay' }).click();
+  await page.waitForTimeout(100);
+  const labels = (await tableRows()).map((row) => row.split(' | ')[1]);
+  assert.deepEqual(labels, ['Object', 'L1', 'L2', 'Image']);
+});
+
 await step('no console errors', async () => {
   assert.deepEqual(errors, []);
 });
