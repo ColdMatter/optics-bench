@@ -10,8 +10,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = process.argv[2] ?? join(root, 'images');
 const pageUrl = pathToFileURL(join(root, 'dist', 'index.html')).href;
 
-// The app screenshot, then one SVG of the bench per entry.
-const screenshot = { setup: 'examples/tweezer-imaging/caf-606nm-camera-at-rb-focus.json', out: 'app.png', select: 'Iris' };
+// The app screenshot is the default bench (setup: null), which a first visit shows.
+const screenshot = { setup: null, out: 'app.png', select: 'L3' };
 const benches = [
   { setup: 'examples/basics/07-off-axis-4f-relay.json', out: 'off-axis-relay.svg' },
   { setup: 'examples/basics/04-plano-convex-orientation.json', out: 'plano-convex.svg' },
@@ -40,9 +40,11 @@ await page.reload();
 await page.locator('canvas.bench-canvas').waitFor();
 
 const open = async ({ setup, rays = true, gaussian = true }) => {
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Open…' }).click()]);
-  await chooser.setFiles(join(root, setup));
-  await page.waitForTimeout(200);
+  if (setup) {
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Open…' }).click()]);
+    await chooser.setFiles(join(root, setup));
+    await page.waitForTimeout(200);
+  }
   for (const [name, want] of [['Rays', rays], ['Gaussian', gaussian]]) {
     const toggle = page.locator('header button', { hasText: new RegExp(`^${name}$`) });
     const on = (await toggle.getAttribute('aria-pressed')) === 'true';
