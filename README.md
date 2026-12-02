@@ -1,6 +1,10 @@
 # Optics bench simulator
 
-A standalone 2D optics bench simulator that runs in the browser. `npm run build` produces a single `dist/index.html` that opens from disk with no server. It was written for the CaF/Rb tweezer experiments in the ColdMatter group but has no dependency on their lab software.
+A standalone 2D optics bench simulator that runs in the browser. `npm run build` produces a single `dist/index.html` that opens from disk with no server. **[Open it in your browser](https://coldmatter.github.io/optics-bench/)**: the latest `main`, nothing to install. It was written for the CaF/Rb tweezer experiments in the ColdMatter group but has no dependency on their lab software.
+
+![The app with the CaF/Rb tweezer imaging path open: 606 and 780 nm light from the atoms through an asphere, a spatial-filter telescope with an iris, and an objective to the camera. Below the bench are the elements table, the iris's properties, the readouts with the 114 mm focal shift between the wavelengths, and the focal-shift plot.](images/app.png)
+
+*`examples/tweezer-imaging/caf-606nm-camera-at-rb-focus.json`: 606 nm light focuses about 110 mm before the camera, which is set for 780 nm.*
 
 ## What it does
 
@@ -26,7 +30,7 @@ Each lens carries the source of its prescription: a Zemax file (`zmx`) or values
 
 ## Opening it
 
-Build it once (below), then open `dist/index.html` in any modern browser, by double-clicking it or from `file://`. The file is self-contained, so it can be copied anywhere. The setup is autosaved in the browser's storage, so it is still there when you reopen the page. **Save…** asks where to save the setup file and what to call it: Chrome and Edge open the system save dialog, other browsers ask for a name and download the file. **Open…** reads one back (format below).
+Use the [hosted copy](https://coldmatter.github.io/optics-bench/), which is rebuilt from `main` on every push, or build it yourself (below) and open `dist/index.html` in any modern browser, by double-clicking it or from `file://`. The file is self-contained, so it can be copied anywhere. The setup is autosaved in the browser's storage, so it is still there when you reopen the page. **Save…** asks where to save the setup file and what to call it: Chrome and Edge open the system save dialog, other browsers ask for a name and download the file. **Open…** reads one back (format below).
 
 ## Exporting
 
@@ -68,6 +72,13 @@ A local catalogue file is `{ "version": 1, "lenses": [ { "prescription": …, "s
 
 `examples/basics/` is a numbered series of small setups, each demonstrating one feature (sources, lens orientation, chromatic focus, apertures, screens, SLM terms, warnings, the solver), with something to try in each. `examples/tweezer-imaging/` models chromatic aberration in the CaF/Rb tweezer imaging path. `examples/README.md` describes them all.
 
+| | |
+| --- | --- |
+| ![A point 2 mm off axis relayed 1:1 by two achromats to an inverted image](images/off-axis-relay.svg) | ![A collimated beam through a plano-convex lens, with the rays crossing the axis over a spread of z](images/plano-convex.svg) |
+| `07-off-axis-4f-relay`: an off-axis point relayed 1:1 by two AC254-100-B, inverted | `04-plano-convex-orientation`: spherical aberration of an LA1509 at focus |
+| ![A blazed SLM steering 780 and 852 nm to slightly different heights at the focal plane](images/slm-blaze.svg) | ![An SLM Fresnel lens whose outer pixels alias, blocking the rays there](images/slm-pitch-limit.svg) |
+| `11-slm-blaze`: a blaze steers 852 nm further than 780 nm | `13-slm-pitch-limit`: beyond about 2.7 mm the phase aliases and rays are blocked |
+
 ## Development
 
 ```
@@ -77,6 +88,7 @@ npm run build   # type-check and build dist/index.html
 npm test        # unit tests
 npm run e2e     # build, then smoke test
 npm run check-setup -- examples/basics/01-point-source-ideal-lens.json   # print a setup's foci, waists and screen spots
+npm run readme-images  # build, then regenerate the pictures in images/ from the examples
 ```
 
 The smoke test drives the built page in Playwright's Chromium. Download that browser once with `npx playwright install chromium`.
