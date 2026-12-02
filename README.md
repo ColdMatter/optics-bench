@@ -68,6 +68,44 @@ A local catalogue file is `{ "version": 1, "lenses": [ { "prescription": …, "s
 
 `examples/basics/` is a numbered series of small setups, each demonstrating one feature (sources, lens orientation, chromatic focus, apertures, screens, SLM terms, warnings, the solver), with something to try in each. `examples/tweezer-imaging/` models chromatic aberration in the CaF/Rb tweezer imaging path. `examples/README.md` describes them all.
 
+## Python
+
+`python/` is a package, `optics_bench`, that runs setups from a notebook or script with the app's own engine: `npm run build:python` bundles it into `python/optics_bench/engine.js`, which the package runs in an embedded V8 (`mini-racer`, no Node needed). Numbers are the app's to the last bit, files saved from Python open in the app and the other way round, and a setup the app would refuse is refused with the same message. Install it into a notebook's environment with
+
+```
+uv pip install "optics-bench[plot] @ git+https://github.com/ColdMatter/optics-bench#subdirectory=python"
+```
+
+or `pip install` the same. Python 3.10 or later.
+
+```python
+import numpy as np
+import optics_bench as ob
+
+setup = ob.load("examples/basics/03-gaussian-beam-and-m2.json")
+lens_z = np.linspace(50, 250, 201)
+radius = setup.scan("lens", "z", lens_z, lambda s: s.beam_radius("m1", 400))  # w (mm) at z = 400 mm
+
+best = setup.replace("lens", z=lens_z[radius.argmin()])
+best.plot(z_end=450)
+best.save("best.json")
+```
+
+A `Setup` is immutable: `replace(id, **fields)` returns a changed copy, and `scan` is a loop over `replace`. Sources and optics are addressed by id, and fields and readouts use the file's names and units (camelCase; mm, nm, degrees). `setup["L2"]` is a copy of one element and `setup.ids` lists them. Readouts take `wavelength_nm` when a source has more than one wavelength:
+
+| Method | Gives |
+| --- | --- |
+| `beam_radius(source, z)`, `beam_centre(source, z)` | A Gaussian beam's 1/e² radius or centre height at z (a number, or an array like z); NaN where the beam doesn't reach. It carries on past the end of the bench. |
+| `waists(source)`, `gaussian_warnings(source)` | As the readouts panel: waists after each powered optic, and `clipped`/`tilted` |
+| `focus(source)` | Paraxial and best focus after the last optic of a point or collimated source |
+| `focus_shift(source, min_nm, max_nm, steps)` | Paraxial focus against wavelength |
+| `screen_spot(source, screen)`, `magnification(source, screen)` | Ray heights, centroid and RMS on a screen; magnification there |
+| `warnings()` | The bench's warnings |
+| `solve(targets, variables)` | The app's solver: the solved setup and its residuals. Targets and variables as in `src/engine/solver.ts` |
+| `plot(ax=None, z_end=None)` | The bench in Matplotlib: optics, rays and Gaussian envelopes |
+
+Each call validates and traces the setup afresh, about 2 ms a scan point. Tests: `cd python && uv run pytest`.
+
 ## Development
 
 ```
@@ -77,6 +115,7 @@ npm run build   # type-check and build dist/index.html
 npm test        # unit tests
 npm run e2e     # build, then smoke test
 npm run check-setup -- examples/basics/01-point-source-ideal-lens.json   # print a setup's foci, waists and screen spots
+npm run build:python   # rebundle the engine for the Python package (a test fails until you do)
 ```
 
 The smoke test drives the built page in Playwright's Chromium. Download that browser once with `npx playwright install chromium`.

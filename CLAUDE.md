@@ -8,6 +8,7 @@ npm test                             # unit tests, then the timing test alone
 npm run build                        # type-check, then dist/index.html
 npm run e2e                          # build, then the Chromium smoke test (npx playwright install chromium once)
 npm run check-setup -- <setup.json>  # parse a setup and print foci, waists, screen spots, warnings
+npm run build:python                 # rebundle the engine into python/optics_bench/engine.js after any engine change
 ```
 
 - TypeScript, no UI framework, no runtime dependencies. The engine (`src/engine/`) never touches the DOM.
