@@ -207,9 +207,18 @@ Example:
 }
 ```
 
+## Licence
+
+Copyright © 2026, Imperial College London. All rights reserved.
+
+The code is released under the [BSD 3-Clause licence](LICENSE): use, change and share it freely, including in closed-source work, as long as you keep the copyright notice and licence text, and don't use Imperial's name to endorse what you make. The Python package is under the same licence. Two parts are not covered by it:
+
+- **`scripts/lib/zmf.mjs`** is a port of code from [rayopt](https://github.com/jordens/rayopt) and stays under rayopt's licence, the [GNU LGPL, version 3 or later](LICENSES/LGPL-3.0-or-later.txt) (which builds on the [GPL](LICENSES/GPL-3.0-or-later.txt)). It is a build script for the lens catalogue, not part of the app or the Python package.
+- **Lens and glass data in `src/data/`** keep their sources' terms, not this licence: the glasses come from the CC0 refractiveindex.info database, and the lens prescriptions and focal-shift curves from Thorlabs' and asphericon's published files ([Lens catalogue](#lens-catalogue)).
+
 ## Acknowledgements
 
 - **[GaussianBeam](https://gaussianbeam.sourceforge.net/)** by Jérôme Lodewyck (GPL v2) inspired this app: optics placed and dragged on a table-top view of one axis, the Gaussian beam drawn as its ±w(z) envelope, and lens positions solved for a target beam. No code was taken from it.
-- **[rayopt](https://github.com/jordens/rayopt)** by Robert Jördens (LGPL-3.0): `scripts/lib/zmf.mjs` decodes Zemax `.ZMF` lens catalogues with a JavaScript port of rayopt's `zmf_obfuscate` (`rayopt/zemax.py`). It is used only to build `src/data/thorlabs-catalogue.json` and is not part of the app.
+- **[rayopt](https://github.com/jordens/rayopt)** by Robert Jördens (LGPL-3.0): `scripts/lib/zmf.mjs` decodes Zemax `.ZMF` lens catalogues with a JavaScript port of rayopt's `zmf_read` and `zmf_obfuscate` (`rayopt/zemax.py`), and so stays under the LGPL ([Licence](#licence)). It is used only to build `src/data/thorlabs-catalogue.json` and is not part of the app.
 - **[refractiveindex.info database](https://github.com/polyanskiy/refractiveindex.info-database)** (CC0) by Mikhail Polyanskiy: every bundled glass ([Glass data](#glass-data)).
 - **Thorlabs** and **asphericon**: the bundled lens prescriptions come from their published Zemax files, and Thorlabs' focal-shift plots are used to check the tracer ([Lens catalogue](#lens-catalogue)).
