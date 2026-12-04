@@ -1,0 +1,521 @@
+{
+  "version": 2,
+  "sources": [
+    {
+      "id": "atoms",
+      "label": "Molecules",
+      "z": 0,
+      "y": 0,
+      "wavelengthsNm": [
+        606
+      ],
+      "kind": "point",
+      "coneHalfAngleDeg": 33,
+      "rayCount": 10
+    },
+    {
+      "id": "856cca3f",
+      "label": "Atoms",
+      "z": 0,
+      "y": 0,
+      "wavelengthsNm": [
+        780
+      ],
+      "kind": "point",
+      "coneHalfAngleDeg": "fill",
+      "rayCount": 11
+    }
+  ],
+  "optics": [
+    {
+      "id": "asphere",
+      "label": "Asphere",
+      "z": 9.036,
+      "decentreMm": 0,
+      "tiltDeg": 0,
+      "kind": "lens",
+      "prescription": {
+        "partNumber": "AHL15-12 (model)",
+        "vendor": "Asphericon",
+        "source": "drawing",
+        "sourceRef": "Model, not the vendor prescription: S-LAH64, EFL 12 mm and WD 9.0 mm at 780 nm, so tc = 5.33 mm; curved face computed for a perfect 780 nm focus (2026-11-20 lab-book note on chromatic aberrations in tweezer imaging)",
+        "surfaces": [
+          {
+            "curvature": 0.10726446458278983,
+            "conic": -0.626,
+            "asphere": [
+              -5.484974600270868e-9,
+              -1.4842456917116983e-7,
+              -1.0000949744899513e-9,
+              -3.3653445380112777e-12,
+              8.290749728868796e-15,
+              2.3174071643047175e-17
+            ],
+            "semiDiameterMm": 7.5,
+            "thicknessToNextMm": 5.33,
+            "glassAfter": "S-LAH64"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 7.5,
+            "thicknessToNextMm": 0,
+            "glassAfter": null
+          }
+        ]
+      },
+      "flipped": true
+    },
+    {
+      "kind": "screen",
+      "id": "camera",
+      "label": "Camera",
+      "z": 1268.8
+    },
+    {
+      "id": "e7986e0a",
+      "label": "80-1",
+      "z": 231.5,
+      "decentreMm": 0,
+      "tiltDeg": 0,
+      "kind": "lens",
+      "prescription": {
+        "partNumber": "AC508-080-AB",
+        "vendor": "",
+        "source": "zmx",
+        "sourceRef": "AC508-080-AB-ML-Zemax-ZMX.zmx",
+        "surfaces": [
+          {
+            "curvature": 0.01571807341819059,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 25.4,
+            "thicknessToNextMm": 12,
+            "glassAfter": "N-LAK22"
+          },
+          {
+            "curvature": -0.012403644675315224,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 25.4,
+            "thicknessToNextMm": 3,
+            "glassAfter": "N-SF6"
+          },
+          {
+            "curvature": -0.005503521945477806,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 25.4,
+            "thicknessToNextMm": 0,
+            "glassAfter": null
+          }
+        ]
+      },
+      "flipped": false
+    },
+    {
+      "id": "d378c25b",
+      "label": "80-2",
+      "z": 383,
+      "decentreMm": 0,
+      "tiltDeg": 0,
+      "kind": "lens",
+      "prescription": {
+        "partNumber": "AC508-080-AB",
+        "vendor": "",
+        "source": "zmx",
+        "sourceRef": "AC508-080-AB-ML-Zemax-ZMX.zmx",
+        "surfaces": [
+          {
+            "curvature": 0.01571807341819059,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 25.4,
+            "thicknessToNextMm": 12,
+            "glassAfter": "N-LAK22"
+          },
+          {
+            "curvature": -0.012403644675315224,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 25.4,
+            "thicknessToNextMm": 3,
+            "glassAfter": "N-SF6"
+          },
+          {
+            "curvature": -0.005503521945477806,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 25.4,
+            "thicknessToNextMm": 0,
+            "glassAfter": null
+          }
+        ]
+      },
+      "flipped": true
+    },
+    {
+      "id": "b8048258",
+      "label": "L1",
+      "z": 1653,
+      "decentreMm": 0,
+      "tiltDeg": 0,
+      "kind": "lens",
+      "prescription": {
+        "partNumber": "AC508-150-B",
+        "vendor": "Thorlabs",
+        "source": "zmx",
+        "sourceRef": "https://media.thorlabs.com/globalassets/items/a/ac/ac5/ac508-150-b/7422-s03.zmx?v=0116102059",
+        "surfaces": [
+          {
+            "curvature": 0.0089118616879066,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 25.4,
+            "thicknessToNextMm": 8.2,
+            "glassAfter": "N-LAK22"
+          },
+          {
+            "curvature": -0.0104231811548885,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 25.4,
+            "thicknessToNextMm": 5,
+            "glassAfter": "N-SF6HT"
+          },
+          {
+            "curvature": -0.0030759766225777,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 25.4,
+            "thicknessToNextMm": 0,
+            "glassAfter": null
+          }
+        ]
+      },
+      "flipped": true
+    },
+    {
+      "id": "58000bab",
+      "label": "300",
+      "z": 1885,
+      "decentreMm": 0,
+      "tiltDeg": 0,
+      "kind": "lens",
+      "prescription": {
+        "partNumber": "AC508-300-AB",
+        "vendor": "Thorlabs",
+        "source": "zmx",
+        "sourceRef": "https://www.thorlabs.com/item/AC508-300-AB",
+        "surfaces": [
+          {
+            "curvature": 0.005962484647696504,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 25.4,
+            "thicknessToNextMm": 9,
+            "glassAfter": "N-LAK22"
+          },
+          {
+            "curvature": -0.0034987626446470444,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 25.4,
+            "thicknessToNextMm": 4,
+            "glassAfter": "N-SF6"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 25.4,
+            "thicknessToNextMm": 0,
+            "glassAfter": null
+          }
+        ],
+        "designWavelengthNm": 700
+      },
+      "flipped": true
+    },
+    {
+      "id": "d0cfe4f2",
+      "label": "400",
+      "z": 1429.6,
+      "decentreMm": 0,
+      "tiltDeg": 0,
+      "kind": "lens",
+      "prescription": {
+        "partNumber": "AC508-400-AB",
+        "vendor": "Thorlabs",
+        "source": "zmx",
+        "sourceRef": "https://www.thorlabs.com/item/AC508-400-AB",
+        "surfaces": [
+          {
+            "curvature": 0.005427359752174061,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 25.4,
+            "thicknessToNextMm": 9,
+            "glassAfter": "N-BAK4"
+          },
+          {
+            "curvature": -0.0036493400967024213,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 25.4,
+            "thicknessToNextMm": 4,
+            "glassAfter": "N-SF10"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 25.4,
+            "thicknessToNextMm": 0,
+            "glassAfter": null
+          }
+        ],
+        "designWavelengthNm": 700
+      },
+      "flipped": true
+    },
+    {
+      "id": "7dad5962",
+      "label": "250",
+      "z": 1007.3,
+      "decentreMm": 0,
+      "tiltDeg": 0,
+      "kind": "lens",
+      "prescription": {
+        "partNumber": "ACT508-250-B",
+        "vendor": "Thorlabs",
+        "source": "zmx",
+        "sourceRef": "https://www.thorlabs.com/item/ACT508-250-B",
+        "surfaces": [
+          {
+            "curvature": 0.007264528052947622,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 25.4,
+            "thicknessToNextMm": 8.1,
+            "glassAfter": "N-SK2"
+          },
+          {
+            "curvature": -0.007132279479243666,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 25.4,
+            "thicknessToNextMm": 6.000491249271871,
+            "glassAfter": "N-SF11"
+          },
+          {
+            "curvature": -0.001074833133329383,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 25.4,
+            "thicknessToNextMm": 0,
+            "glassAfter": null
+          }
+        ],
+        "designWavelengthNm": 855
+      },
+      "flipped": true
+    },
+    {
+      "id": "92215dfc",
+      "label": "Screen 1",
+      "z": 313.73,
+      "kind": "screen"
+    },
+    {
+      "id": "7ca1f8da",
+      "label": "Optotune 1",
+      "z": 262,
+      "decentreMm": 0,
+      "tiltDeg": 0,
+      "kind": "lens",
+      "prescription": {
+        "partNumber": "EL-16-40-TC-5D",
+        "vendor": "Optotune",
+        "source": "zmx",
+        "sourceRef": "https://www.optotune.com/software-download/",
+        "surfaces": [
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 10.75,
+            "thicknessToNextMm": 0.5,
+            "glassAfter": "D263T"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 10.25,
+            "thicknessToNextMm": 4.887009074017,
+            "glassAfter": null
+          },
+          {
+            "curvature": -0.00616215577132955,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 8.5,
+            "thicknessToNextMm": 2.442990925983,
+            "glassAfter": "OL1224_VIS"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 9.73,
+            "thicknessToNextMm": 0.5,
+            "glassAfter": "D263T"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 12.5,
+            "thicknessToNextMm": 0,
+            "glassAfter": null
+          }
+        ],
+        "designWavelengthNm": 530
+      },
+      "flipped": true,
+      "tuning": {
+        "surface": 2,
+        "curvatureRange": [
+          -0.006890445749631,
+          0.01016932208655
+        ]
+      }
+    },
+    {
+      "id": "4b800ef0",
+      "label": "Optotune 2",
+      "z": 348.4,
+      "decentreMm": 0,
+      "tiltDeg": 0,
+      "kind": "lens",
+      "prescription": {
+        "partNumber": "EL-16-40-TC-5D",
+        "vendor": "Optotune",
+        "source": "zmx",
+        "sourceRef": "https://www.optotune.com/software-download/",
+        "surfaces": [
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 10.75,
+            "thicknessToNextMm": 0.5,
+            "glassAfter": "D263T"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 10.25,
+            "thicknessToNextMm": 4.887009074017,
+            "glassAfter": null
+          },
+          {
+            "curvature": 0.008782945828175986,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 8.5,
+            "thicknessToNextMm": 2.442990925983,
+            "glassAfter": "OL1224_VIS"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 9.73,
+            "thicknessToNextMm": 0.5,
+            "glassAfter": "D263T"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 12.5,
+            "thicknessToNextMm": 0,
+            "glassAfter": null
+          }
+        ],
+        "designWavelengthNm": 530
+      },
+      "flipped": false,
+      "tuning": {
+        "surface": 2,
+        "curvatureRange": [
+          -0.006890445749631,
+          0.01016932208655
+        ]
+      }
+    },
+    {
+      "id": "86df367c",
+      "label": "Screen 3",
+      "z": 1384.1,
+      "kind": "screen"
+    },
+    {
+      "id": "ba01d2cd",
+      "label": "Screen 2",
+      "z": 1327.6,
+      "kind": "screen"
+    }
+  ],
+  "glasses": {
+    "D263T": {
+      "name": "D263T",
+      "formula": 3,
+      "coefficients": [
+        4.92893007,
+        -1.71992069,
+        2,
+        -1.58419684,
+        -2,
+        0.470848751,
+        -4,
+        -0.0676728424,
+        -6,
+        0.00380082598,
+        -8
+      ],
+      "rangeUm": [
+        0.4358,
+        0.6563
+      ]
+    },
+    "OL1224_VIS": {
+      "name": "OL1224_VIS",
+      "formula": 2,
+      "coefficients": [
+        0,
+        -57989.9304,
+        0.0226608652,
+        57990.5863,
+        0.0226606879,
+        14395.0935,
+        6619519.09
+      ],
+      "rangeUm": [
+        0.38,
+        0.88
+      ]
+    }
+  },
+  "measurements": [
+    {
+      "id": "6f4cd98e",
+      "a": "e7986e0a",
+      "b": "d378c25b"
+    }
+  ]
+}

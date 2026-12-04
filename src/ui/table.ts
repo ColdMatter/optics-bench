@@ -1,4 +1,6 @@
+import { makeGlassLookup } from '../engine/glass';
 import { sortedByAxialStart } from '../engine/trace';
+import { isTunable, lensPowerDpt, tuningWavelengthNm } from '../engine/tuning';
 import type { Id, Optic, Setup, Source } from '../engine/types';
 import { formatFull, formatShort, h, numberControl, textControl, type Control } from './controls';
 import { isSource, kindNames, removeElement, updateElement } from './elements';
@@ -27,9 +29,14 @@ interface Row {
   refreshers: (() => void)[];
 }
 
-function partText(item: Item): string {
+function partText(item: Item, glasses: Setup['glasses']): string {
   if (isSource(item)) return `${item.wavelengthsNm.join(', ')} nm`;
-  if (item.kind === 'lens') return item.flipped ? `${item.prescription.partNumber} (flipped)` : item.prescription.partNumber;
+  if (item.kind === 'lens') {
+    const part = item.flipped ? `${item.prescription.partNumber} (flipped)` : item.prescription.partNumber;
+    if (!isTunable(item)) return part;
+    const power = lensPowerDpt(item, tuningWavelengthNm(item), makeGlassLookup(glasses));
+    return Number.isFinite(power) ? `${part} · ${power > 0 ? '+' : ''}${power.toFixed(2)} dpt` : part;
+  }
   if (item.kind === 'aperture') return `⌀ ${formatShort(item.diameterMm)} mm`;
   return '—';
 }
@@ -39,7 +46,7 @@ export function elementsExport(setup: Setup, warnings: Map<Id, string[]>): Expor
   const ordered: Item[] = [...setup.sources, ...sortedByAxialStart(setup.optics)];
   const rows = ordered.map((item, i) => {
     const previous = ordered[i - 1];
-    const part = item.kind === 'ideal' ? `f ${formatFull(item.focalLengthMm)} mm` : partText(item);
+    const part = item.kind === 'ideal' ? `f ${formatFull(item.focalLengthMm)} mm` : partText(item, setup.glasses);
     return [
       shortKind[item.kind],
       item.label,
@@ -83,6 +90,7 @@ export function createElementsTable(container: HTMLElement, store: Store): Eleme
   );
   container.replaceChildren(table);
   const rows = new Map<Id, Row>();
+  let glasses: Setup['glasses'] = {};
   let lastSelected: Id | null = null;
 
   const setKey = (row: Row, key: string, label: string, value: unknown) =>
@@ -124,7 +132,7 @@ export function createElementsTable(container: HTMLElement, store: Store): Eleme
     else {
       const text = h('td', { class: 'part' });
       row.refreshers.push(() => {
-        text.textContent = partText(row.item);
+        text.textContent = partText(row.item, glasses);
         text.title = text.textContent;
       });
       part = text;
@@ -154,6 +162,7 @@ export function createElementsTable(container: HTMLElement, store: Store): Eleme
   return {
     render(state, warnings) {
       const { setup, selectedId } = state;
+      glasses = setup.glasses;
       const ordered: Item[] = [...setup.sources, ...sortedByAxialStart(setup.optics)];
       const seen = new Set<Id>();
       let previous: HTMLTableRowElement | null = null;

@@ -1,6 +1,8 @@
 import { lensFocalDistances, type LensFocalDistances } from '../engine/focus';
 import { numberRules, type NumberRule } from '../engine/io';
+import { makeGlassLookup } from '../engine/glass';
 import { flipPrescription, lensThickness } from '../engine/lens';
+import { adaptiveCurvature, curvatureForPower, isTunable, lensPowerDpt, powerRangeDpt, tuningWavelengthNm, withAdaptiveCurvature, type TunableLens } from '../engine/tuning';
 import type { CatalogueLens, GlassData, Id, LensPrescription, Optic, PhaseTerm, PointSource, Setup, Slm, Source } from '../engine/types';
 import { formatFull, h, numberControl, numberListControl, pickFile, textControl, type Control } from './controls';
 import { findElement, kindNames, updateElement } from './elements';
@@ -171,6 +173,12 @@ function memoFocalDistances(lens: CatalogueLens, wavelengthsNm: number[], glasse
   return rows;
 }
 
+/** Focal length in mm for a power in dioptres, as text: ∞ at zero power. */
+export function focalLengthText(powerDpt: number): string {
+  if (!Number.isFinite(powerDpt)) return '—';
+  return Math.abs(powerDpt) < 1e-9 ? '∞' : `${(1000 / powerDpt).toFixed(1)} mm`;
+}
+
 const distance = (v: number | null) => (v === null || !Number.isFinite(v) ? '—' : v.toFixed(3));
 
 export interface PropertiesPanel {
@@ -235,6 +243,73 @@ export function createPropertiesPanel(container: HTMLElement, store: Store): Pro
       control.refresh();
     });
     return fieldRow(spec.label, spec.unit, control, h('label', { class: 'check' }, fill, 'fill first optic'));
+  }
+
+  /** Slider and field for a tunable lens's power; each sets the adaptive surface's curvature. */
+  function tuningSection(): HTMLElement {
+    const lens = () => current as TunableLens;
+    const id = lens().id;
+    const lookup = () => makeGlassLookup(currentSetup?.glasses ?? {});
+    const wavelength = () => tuningWavelengthNm(lens());
+    const range = () => powerRangeDpt(lens(), wavelength(), lookup());
+    const power = () => lensPowerDpt(lens(), wavelength(), lookup());
+    const setPower = (target: number, opts?: { coalesce?: string }) =>
+      store.apply(
+        (s) =>
+          updateElement(s, id, (item) => {
+            const l = item as TunableLens;
+            return withAdaptiveCurvature(l, curvatureForPower(l, target, tuningWavelengthNm(l), makeGlassLookup(s.glasses)));
+          }),
+        `Tune ${lens().label || lens().prescription.partNumber}`,
+        opts,
+      );
+
+    const slider = h('input', { type: 'range', class: 'power-slider', 'aria-label': 'Optical power (dpt)' });
+    let dragSerial = 0;
+    slider.addEventListener('input', () => setPower(Number(slider.value), { coalesce: `tune:${id}:${dragSerial}` }));
+    slider.addEventListener('change', () => dragSerial++);
+    const lo = h('span', { class: 'muted num' });
+    const hi = h('span', { class: 'muted num' });
+    const powerSpec: FieldSpec = {
+      key: 'powerDpt',
+      label: 'Optical power',
+      unit: 'dpt',
+      validate: (v) => {
+        const [a, b] = range();
+        if (!Number.isFinite(v)) return 'Must be a finite number';
+        return v >= a - 1e-9 && v <= b + 1e-9 ? null : `Must be from ${a.toFixed(3)} to ${b.toFixed(3)} dpt`;
+      },
+    };
+    const powerControl = numberControl({ spec: powerSpec, read: () => Number(power().toFixed(4)), commit: (v) => setPower(v) });
+    const focal = h('span', { class: 'num' });
+    const membrane = h('span', { class: 'num' });
+    const note = h('p', { class: 'muted focal-note' });
+    refreshers.push(powerControl.refresh, () => {
+      const [a, b] = range();
+      const p = power();
+      slider.min = String(a);
+      slider.max = String(b);
+      slider.step = 'any';
+      slider.value = String(p);
+      lo.textContent = a.toFixed(2);
+      hi.textContent = b.toFixed(2);
+      focal.textContent = focalLengthText(p);
+      const c = adaptiveCurvature(lens());
+      membrane.textContent = c === 0 ? 'flat' : `R ${(1 / c).toFixed(1)} mm`;
+      note.textContent =
+        `Power of the whole lens, paraxial, at ${formatFull(wavelength())} nm (the design wavelength of Optotune's Zemax model). ` +
+        `Setting it solves for the curvature of the adaptive surface (surface ${lens().tuning.surface + 1} below) within the nominal drive range; ` +
+        'every surface is then traced as for any catalogue lens.';
+    });
+    return h(
+      'div',
+      { class: 'tunable' },
+      h('div', { class: 'section-head' }, 'Focus tuning'),
+      h('div', { class: 'slider-row' }, lo, slider, hi),
+      h('div', { class: 'fields' }, fieldRow('Optical power', 'dpt', powerControl)),
+      h('dl', { class: 'facts' }, h('dt', {}, 'Focal length'), h('dd', {}, focal), h('dt', {}, 'Adaptive surface'), h('dd', {}, membrane)),
+      note,
+    );
   }
 
   function lensSection(): HTMLElement {
@@ -312,6 +387,7 @@ export function createPropertiesPanel(container: HTMLElement, store: Store): Pro
         h('dd', {}, thickness),
       ),
       h('label', { class: 'check flip' }, flip, 'Flip (light meets the last surface first)'),
+      isTunable(lens()) ? tuningSection() : null,
       h(
         'table',
         { class: 'surfaces' },

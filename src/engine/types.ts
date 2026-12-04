@@ -71,10 +71,24 @@ interface Placed {
   decentreMm: number;
   tiltDeg: number;
 }
+/**
+ * A focus-tunable lens (e.g. Optotune EL-16-40-TC) is a catalogue lens with one adaptive surface whose
+ * curvature is set within a range; the prescription holds the current curvature.
+ */
+export interface LensTuning {
+  /** Index of the adaptive surface in `prescription.surfaces`, in stored (unflipped) order. */
+  surface: number;
+  /** Curvature (1/mm) at the ends of the nominal drive range. */
+  curvatureRange: [number, number];
+  /** Surfaces whose curvature follows the adaptive one (scale × its curvature), e.g. the back of a membrane. */
+  linked?: { surface: number; scale: number }[];
+}
 export interface CatalogueLens extends Placed {
   kind: 'lens';
   prescription: LensPrescription;
   flipped: boolean;
+  /** Present for a focus-tunable lens. */
+  tuning?: LensTuning;
 }
 export interface IdealLens extends Placed {
   kind: 'ideal';

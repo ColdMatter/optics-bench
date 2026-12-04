@@ -3,9 +3,10 @@ import { makeGlassLookup } from '../engine/glass';
 import { lensAbcd } from '../engine/lens';
 import { withLens, withoutLens, type GlassChoice, type LocalLensEntry, type LocalLensFile } from '../engine/lensLibrary';
 import { decodeZmx, parseZmx, ZmxError } from '../engine/zmx';
-import type { CatalogueLens, GlassData, GlassLookup, LensPrescription, Setup } from '../engine/types';
+import { powerRangeDpt, tuningWavelengthNm } from '../engine/tuning';
+import type { CatalogueLens, GlassData, GlassLookup, LensPrescription, LensTuning, Setup } from '../engine/types';
 import { formatShort, h, pickFile } from './controls';
-import { catalogue, insertElement, newOptic } from './elements';
+import { catalogue, insertElement, newOptic, optotuneGlasses, optotuneLenses } from './elements';
 import { connectLocal, localCatalogueSupported, localStatus, updateLocal, type LocalStatus } from './localCatalogue';
 import type { Store } from './store';
 
@@ -18,7 +19,13 @@ export interface CatalogueEntry {
   type: string;
   /** Set for a lens from the local catalogue file. */
   local?: LocalLensEntry;
+  /** Set for a focus-tunable lens, with the glasses its prescription needs. */
+  tuning?: LensTuning;
+  glasses?: Record<string, GlassData>;
 }
+
+/** Shown in the vendor filter for every vendor. */
+export const ALL_VENDORS = 'All vendors';
 
 // Thorlabs quotes an achromat's focal length at the centre of its coating band, a singlet's at 587.6 nm.
 const BAND_CENTRE_NM: Record<string, number> = { A: 535, B: 855 };
@@ -75,6 +82,36 @@ function entryFor(prescription: LensPrescription, glasses: GlassLookup = bundled
 
 export function catalogueEntries(lenses: LensPrescription[] = catalogue): CatalogueEntry[] {
   return lenses.map((p) => entryFor(p));
+}
+
+const signed = (v: number) => (v > 0 ? `+${v.toFixed(1)}` : v.toFixed(1));
+
+/** Optotune's focus-tunable lenses: no fixed focal length, so the type gives the power range at the design wavelength. */
+export function optotuneEntries(): CatalogueEntry[] {
+  const lookup = makeGlassLookup(optotuneGlasses);
+  return optotuneLenses.map(({ prescription, tuning }) => {
+    const lens: CatalogueLens = { kind: 'lens', id: '', label: '', z: 0, decentreMm: 0, tiltDeg: 0, prescription, flipped: false, tuning };
+    const [lo, hi] = powerRangeDpt({ ...lens, tuning }, tuningWavelengthNm(lens), lookup);
+    const used = new Set(prescription.surfaces.flatMap((s) => (s.glassAfter ? [s.glassAfter] : [])));
+    return {
+      prescription,
+      focalLengthMm: NaN,
+      diameterMm: 2 * Math.max(...prescription.surfaces.map((s) => s.semiDiameterMm)),
+      type: `Focus-tunable lens, ${signed(lo)} to ${signed(hi)} dpt`,
+      tuning,
+      glasses: Object.fromEntries(Object.entries(optotuneGlasses).filter(([name]) => used.has(name))),
+    };
+  });
+}
+
+/** The vendors in the entries, for the filter: every vendor first, then each by name. */
+export function vendorOptions(entries: CatalogueEntry[]): string[] {
+  const names = [...new Set(entries.map((e) => e.prescription.vendor).filter((v) => v !== ''))].sort((a, b) => a.localeCompare(b));
+  return [ALL_VENDORS, ...names];
+}
+
+export function byVendor(entries: CatalogueEntry[], vendor: string): CatalogueEntry[] {
+  return vendor === ALL_VENDORS ? entries : entries.filter((e) => e.prescription.vendor === vendor);
 }
 
 /** Entries for the lenses in a local catalogue file, with their substitute glasses applied. */
@@ -179,8 +216,8 @@ const partName = (p: LensPrescription) => p.partNumber || 'The lens';
  * The modal lens browser: search the bundled and local catalogues, add a part, or import a .zmx.
  * An imported lens goes into the setup and into the local catalogue file, if one is connected.
  */
-export function openCatalogue(store: Store): void {
-  const bundledEntries = catalogueEntries();
+export function openCatalogue(store: Store, initialVendor: string = ALL_VENDORS): void {
+  const bundledEntries = [...optotuneEntries(), ...catalogueEntries()];
   let entries = bundledEntries;
   let shown = entries;
   let chosen: CatalogueEntry | null = null;
@@ -196,6 +233,13 @@ export function openCatalogue(store: Store): void {
     'aria-label': 'Search the catalogue',
   });
   const count = h('span', { class: 'muted' });
+  const vendorSelect = h('select', { class: 'cat-vendor', 'aria-label': 'Vendor' });
+  const fillVendors = () => {
+    const current = vendorSelect.value || initialVendor;
+    const options = vendorOptions(entries);
+    vendorSelect.replaceChildren(...options.map((v) => h('option', { value: v }, v)));
+    vendorSelect.value = options.includes(current) ? current : ALL_VENDORS;
+  };
   const tbody = h('tbody');
   const table = h(
     'table',
@@ -226,7 +270,7 @@ export function openCatalogue(store: Store): void {
   const importButton = h('button', { title: 'Read a Zemax .zmx lens file into the setup and the local catalogue' }, 'Import .zmx…');
   const closeButton = h('button', {}, 'Close');
   const addButton = h('button', { class: 'primary' }, 'Add');
-  const browseView = h('div', { class: 'cat-browse' }, h('div', { class: 'cat-search-row' }, search, count), listWrap, localLine);
+  const browseView = h('div', { class: 'cat-browse' }, h('div', { class: 'cat-search-row' }, vendorSelect, search, count), listWrap, localLine);
   const actions = h('div', { class: 'cat-actions' }, importButton, h('span', { class: 'spacer' }), closeButton, addButton);
   const dialog = h(
     'dialog',
@@ -255,6 +299,7 @@ export function openCatalogue(store: Store): void {
     checking = false;
     const wasLocal = chosen?.local ? chosen.prescription.partNumber : null;
     entries = status.kind === 'ready' ? [...localEntries(status.file), ...bundledEntries] : bundledEntries;
+    fillVendors();
     if (wasLocal !== null) chosen = entries.find((e) => e.local && e.prescription.partNumber === wasLocal) ?? null;
     renderLocal();
     renderList();
@@ -324,10 +369,10 @@ export function openCatalogue(store: Store): void {
   }
 
   function renderList() {
-    shown = filterCatalogue(entries, search.value);
+    shown = filterCatalogue(byVendor(entries, vendorSelect.value || ALL_VENDORS), search.value);
     if (chosen && !shown.includes(chosen)) chosen = null;
     chosen ??= shown[0] ?? null;
-    count.textContent = `${shown.length} of ${entries.length}`;
+    count.textContent = `${shown.length} of ${byVendor(entries, vendorSelect.value || ALL_VENDORS).length}`;
     tbody.replaceChildren(
       ...shown.slice(0, MAX_ROWS).map((entry) => {
         let removeCell: HTMLElement = h('td');
@@ -369,6 +414,10 @@ export function openCatalogue(store: Store): void {
   }
 
   search.addEventListener('input', renderList);
+  vendorSelect.addEventListener('change', () => {
+    renderList();
+    search.focus();
+  });
   search.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && chosen) {
       e.preventDefault();
@@ -476,6 +525,10 @@ export function openCatalogue(store: Store): void {
 
   /** Adds a catalogue entry to the setup, applying a local lens's saved glass substitutes. */
   function add(entry: CatalogueEntry) {
+    if (entry.tuning) {
+      insertElement(store, newOptic('lens', store.get(), entry.prescription, entry.tuning), entry.glasses);
+      return close();
+    }
     if (!entry.local) return insert(entry.prescription);
     const { prescription, substitutions } = entry.local;
     const needed = unknownGlasses(prescription, store.get().setup.glasses);
@@ -514,6 +567,7 @@ export function openCatalogue(store: Store): void {
   });
 
   const initialStatus = checking ? localStatus().then(setLocal) : Promise.resolve();
+  fillVendors();
   renderLocal();
   renderList();
   document.body.append(dialog);

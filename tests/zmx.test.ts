@@ -141,3 +141,29 @@ describe('zmx parser', () => {
     expectZmxError(synthetic('MM', singletSurfaces(standardFirst)).replace('MODE SEQ', 'MODE NSC'), /sequential/i);
   });
 });
+
+describe('curvature pickup solves', () => {
+  const withPickup = (curv2: string) =>
+    synthetic(
+      'MM',
+      [
+        'SURF 1',
+        '  TYPE STANDARD',
+        '  CURV 0.04 0 0 0 0 ""',
+        '  DISZ 2',
+        '  GLAS N-BK7 0 0 0 0 0 0 0 0 0 0',
+        '  DIAM 5 1 0 0 1 ""',
+        'SURF 2',
+        '  TYPE STANDARD',
+        `  CURV ${curv2}`,
+        '  DISZ 10',
+        '  DIAM 5 1 0 0 1 ""',
+      ].join('\r\n'),
+    );
+  test('take the scaled curvature of the source surface plus the offset', () => {
+    expect(parseZmx(withPickup('0.0 4 1.0 -1 0 ""')).surfaces[1]!.curvature).toBeCloseTo(-0.04, 15);
+    expect(parseZmx(withPickup('0.0 4 1 2 0.001 ""')).surfaces[1]!.curvature).toBeCloseTo(0.081, 15);
+  });
+  test('other solve types keep the stored value', () => expect(parseZmx(withPickup('-0.02 0 6.0 1 0 ""')).surfaces[1]!.curvature).toBe(-0.02));
+  test('a pickup from a missing surface is an error', () => expectZmxError(withPickup('0.0 4 7.0 1 0 ""'), /surface 2: curvature pickup from missing surface 7/));
+});

@@ -3,6 +3,7 @@ import type {
   GlassData,
   Id,
   LensPrescription,
+  LensTuning,
   Measurement,
   Optic,
   PhaseTerm,
@@ -176,6 +177,27 @@ export function readPrescription(v: unknown, path: string): LensPrescription {
   };
 }
 
+function readTuning(v: unknown, path: string, prescription: LensPrescription): LensTuning {
+  const o = obj(v, path);
+  const lastSurface = prescription.surfaces.length - 1;
+  const surface = numWhere(o.surface, at(path, 'surface'), (n) => Number.isInteger(n) && n >= 0 && n <= lastSurface, `an integer from 0 to ${lastSurface}`);
+  const rangePath = at(path, 'curvatureRange');
+  const range = numArr(o.curvatureRange, rangePath);
+  if (range.length !== 2 || !(range[0]! < range[1]!)) fail(rangePath, 'expected [min, max] with min < max');
+  const tuning: LensTuning = { surface, curvatureRange: [range[0]!, range[1]!] };
+  if (o.linked === undefined) return tuning;
+  const linkedPath = at(path, 'linked');
+  const linked = arr(o.linked, linkedPath).map((l, i) => {
+    const lp = `${linkedPath}[${i}]`;
+    const lo = obj(l, lp);
+    return {
+      surface: numWhere(lo.surface, at(lp, 'surface'), (n) => Number.isInteger(n) && n >= 0 && n <= lastSurface && n !== surface, `an integer from 0 to ${lastSurface}, not the adaptive surface`),
+      scale: num(lo.scale, at(lp, 'scale')),
+    };
+  });
+  return { ...tuning, linked };
+}
+
 function readPhaseTerm(v: unknown, path: string): PhaseTerm {
   const o = obj(v, path);
   const kind = oneOf(o.kind, at(path, 'kind'), ['fresnel', 'blaze', 'polynomial', 'table'] as const);
@@ -209,7 +231,9 @@ function readOptic(v: unknown, path: string): Optic {
   const placed = readPlaced(o, path);
   if (kind === 'lens') {
     if (typeof o.flipped !== 'boolean') fail(at(path, 'flipped'), 'expected true or false');
-    return { ...placed, kind, prescription: readPrescription(o.prescription, at(path, 'prescription')), flipped: o.flipped as boolean };
+    const prescription = readPrescription(o.prescription, at(path, 'prescription'));
+    const lens = { ...placed, kind, prescription, flipped: o.flipped as boolean };
+    return o.tuning === undefined ? lens : { ...lens, tuning: readTuning(o.tuning, at(path, 'tuning'), prescription) };
   }
   if (kind === 'ideal') {
     return {

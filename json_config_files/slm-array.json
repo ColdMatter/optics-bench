@@ -1,0 +1,168 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": "98880459",
+      "label": "S1",
+      "z": 0,
+      "y": 0,
+      "wavelengthsNm": [
+        852
+      ],
+      "kind": "gaussian",
+      "angleDeg": 0,
+      "waistRadiusMm": 0.5,
+      "waistZ": 659,
+      "m2": 1
+    }
+  ],
+  "optics": [
+    {
+      "kind": "screen",
+      "id": "camera",
+      "label": "Atoms",
+      "z": 1490
+    },
+    {
+      "id": "ffdd7bce",
+      "label": "Tweezer Image",
+      "z": 815,
+      "kind": "screen"
+    },
+    {
+      "id": "7eb8bd5f",
+      "label": "SLM",
+      "z": 319,
+      "decentreMm": 0,
+      "tiltDeg": 0,
+      "kind": "slm",
+      "apertureMm": 15.36,
+      "pixelPitchUm": 12.5,
+      "designWavelengthNm": 780,
+      "phase": [
+        {
+          "kind": "fresnel",
+          "focalLengthMm": 1125
+        }
+      ]
+    },
+    {
+      "id": "33bf6b76",
+      "label": "A2",
+      "z": 1499,
+      "decentreMm": 0,
+      "tiltDeg": 0,
+      "kind": "lens",
+      "prescription": {
+        "designWavelengthNm": 780,
+        "partNumber": "AHL15-12",
+        "vendor": "asphericon",
+        "source": "zmx",
+        "sourceRef": "AHL15-12.zmx from asphericon (catalog lens file, 2016); covers every grade and coating, e.g. AHL15-12-P-U",
+        "surfaces": [
+          {
+            "curvature": 0.1072961373390558,
+            "conic": -1,
+            "asphere": [
+              0.0000575,
+              -1.89e-8,
+              -8.38e-10
+            ],
+            "semiDiameterMm": 7.5,
+            "thicknessToNextMm": 5.28,
+            "glassAfter": "S-LAH64"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 7.5,
+            "thicknessToNextMm": 0,
+            "glassAfter": null
+          }
+        ]
+      },
+      "flipped": true
+    },
+    {
+      "id": "225a69c9",
+      "label": "f=750m",
+      "z": 1307.3966209306268,
+      "decentreMm": 0,
+      "tiltDeg": 0,
+      "kind": "lens",
+      "prescription": {
+        "partNumber": "AC508-750-B",
+        "vendor": "Thorlabs",
+        "source": "zmx",
+        "sourceRef": "https://media.thorlabs.com/globalassets/items/a/ac/ac5/ac508-750-b/7428-s03.zmx?v=0116102156",
+        "surfaces": [
+          {
+            "curvature": 0.0026539278131635,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 25.4,
+            "thicknessToNextMm": 4.2,
+            "glassAfter": "N-BAF10"
+          },
+          {
+            "curvature": -0.0034355996839248,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 25.4,
+            "thicknessToNextMm": 2.5,
+            "glassAfter": "SF10"
+          },
+          {
+            "curvature": 0.0003436426116838,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 25.4,
+            "thicknessToNextMm": 0,
+            "glassAfter": null
+          }
+        ]
+      },
+      "flipped": false
+    },
+    {
+      "id": "6bfee1a0",
+      "label": "A1",
+      "z": 1476,
+      "decentreMm": 0,
+      "tiltDeg": 0,
+      "kind": "lens",
+      "prescription": {
+        "designWavelengthNm": 780,
+        "partNumber": "AHL15-12",
+        "vendor": "asphericon",
+        "source": "zmx",
+        "sourceRef": "AHL15-12.zmx from asphericon (catalog lens file, 2016); covers every grade and coating, e.g. AHL15-12-P-U",
+        "surfaces": [
+          {
+            "curvature": 0.1072961373390558,
+            "conic": -1,
+            "asphere": [
+              0.0000575,
+              -1.89e-8,
+              -8.38e-10
+            ],
+            "semiDiameterMm": 7.5,
+            "thicknessToNextMm": 5.28,
+            "glassAfter": "S-LAH64"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 7.5,
+            "thicknessToNextMm": 0,
+            "glassAfter": null
+          }
+        ]
+      },
+      "flipped": false
+    }
+  ],
+  "glasses": {}
+}

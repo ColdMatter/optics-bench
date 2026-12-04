@@ -4,7 +4,7 @@ A standalone 2D optics bench simulator that runs in the browser. `npm run build`
 
 ## What it does
 
-- Places sources (point, collimated, Gaussian) and optics (catalogue lenses, ideal thin lenses, SLMs, apertures, screens) on an unfolded optical axis: z along the axis, y off it, light running left to right.
+- Places sources (point, collimated, Gaussian) and optics (catalogue lenses, Optotune focus-tunable lenses, ideal thin lenses, SLMs, apertures, screens) on an unfolded optical axis: z along the axis, y off it, light running left to right.
 - Traces real lenses surface by surface with Snell's law and the glass index at each wavelength, so chromatic and off-axis aberrations come from the physics. Ideal lenses are achromatic.
 - Propagates Gaussian beams through the paraxial (ABCD) behaviour of the real surfaces and draws the ±w(z) envelope.
 - Treats an SLM as a 1D phase profile that bends each ray by the local phase gradient.
@@ -56,7 +56,25 @@ Every value can also be typed into the elements table or the properties panel. E
 
 ## Importing a lens
 
-**Add optic ▸ Catalogue lens…** opens the bundled catalogue, which you can search by part number or focal length. **Add** inserts the lens after the selected element. For a part that isn't bundled, use **Import .zmx…** and pick the vendor's Zemax file. A file the tracer can't represent (coordinate breaks, mirrors, surface types such as toroidal) is rejected with a message naming the surface. Inch units and UTF-16 files are read normally. If the file names a glass that isn't bundled, pick a substitute from the bundled glasses or type a constant index. The choice is saved with the setup.
+**Add optic ▸ Catalogue lens…** opens the bundled catalogue, which you can filter by vendor and search by part number or focal length. **Add** inserts the lens after the selected element. For a part that isn't bundled, use **Import .zmx…** and pick the vendor's Zemax file. A file the tracer can't represent (coordinate breaks, mirrors, surface types such as toroidal) is rejected with a message naming the surface. Inch units and UTF-16 files are read normally, and curvature pickup solves are applied. If the file names a glass that isn't bundled, pick a substitute from the bundled glasses or type a constant index. The choice is saved with the setup.
+
+### Focus-tunable lenses (Optotune)
+
+**Add optic ▸ Optotune tunable lens…** opens the catalogue on its Optotune entries. Each is Optotune's own Zemax model, traced surface by surface like any catalogue lens (glass plates, the lens liquid, the membrane), with each material's dispersion from Optotune's glass catalogues. Only the membrane's curvature changes as the lens is driven.
+
+| Part | Range in the model | Notes |
+| --- | --- | --- |
+| EL-16-40-TC-5D | −2.0 to +3.0 dpt | 16 mm aperture; Lens Driver 4 range |
+| EL-16-40-TC-20D | −10.2 to +9.6 dpt | 16 mm aperture |
+| EL-3-10 | −30 to +30 dpt | 3 mm aperture; both faces of its membrane move together |
+| EL-3.1-10.8 | −10 to +10 dpt | 3 mm aperture |
+| ML-20-37 | −19.5 to +15.7 dpt | 20 mm manually tuned lens. Optotune's model spans 35 dpt (its name says 36D), not the ±18 dpt its configurations are labelled with. |
+
+Where a model gives a glass only by its nd and Abbe number (a Zemax model glass), its dispersion is n² = A + B/λ², fitted exactly to those two numbers. Optotune also provides models of the EL-7-20-TC and EL-12-30, but only as OpticStudio `.zos` files, an undocumented binary format; to add them, open each in OpticStudio, save it as `.zmx`, and list it in `scripts/build-optotune.ts`.
+
+Select the lens to get a **Focus tuning** slider in its properties. It sets the paraxial power of the whole lens at 530 nm, the design wavelength of Optotune's model, by solving for the membrane curvature. Rays, Gaussian beams, the focal distances and the surface table update as you drag, and a whole drag is one undo step. You can also type an exact power. The slider spans the nominal drive range (Optotune Lens Driver 4 limits in the 5D model; the extreme configurations in the 20D model). The lens starts flat, at 0 dpt. **Flip** mounts it the other way round.
+
+Optotune's D263T data covers 436 to 656 nm; outside that its index is extrapolated (the app warns), which affects only the flat cover and container glasses, not the lens power. The models don't include the membrane's own wavefront error or gravity sag.
 
 ### Local catalogue
 
@@ -111,6 +129,14 @@ npm run catalogue -- path/to/zemaxcatalog.zip   # or a .ZMF
 
 It prints how many lenses were left out and why, and lists each one in `scripts/vendor-cache/catalogue-skipped.txt`. Run `npm run lenses` first if both need regenerating.
 
+`src/data/optotune.json` holds Optotune's focus-tunable lenses and the glasses they use, built from Optotune's Zemax models (free after registration at [optotune.com/software-download](https://www.optotune.com/software-download/)). Unzip them into `optotune/`, then:
+
+```
+npm run optotune              # or: npm run optotune -- path/to/folder
+```
+
+The script (`scripts/build-optotune.ts`) lists the models it reads in `MODELS`, either loose `.zmx` files or ones inside Zemax archives (`.zar`, read by `scripts/lib/zar.ts`). For each it takes the adaptive surface (the one surface whose curvature the multi-configuration editor changes), any surfaces that pick up its curvature, its curvature range, and the glasses from the `.AGF` catalogues shipped with the model (Schott and Sellmeier 1 formulas). Glasses the app already bundles are used as they are.
+
 `src/data/extra-lenses.json` holds lenses promoted from a local catalogue, and the app lists them with the Thorlabs ones. Neither Thorlabs script touches it. To promote lenses, then rebuild and commit:
 
 ```
@@ -129,7 +155,7 @@ A setup is a JSON file written by `serialiseSetup` and read by `parseSetup` (`sr
 | `version` | `1`, or `2` with `measurements` |
 | `sources[]` | `kind` (`point`, `collimated`, `gaussian`), `id`, `label`, `z`, `y` (mm), `wavelengthsNm` (non-empty, each > 0). `point`: `coneHalfAngleDeg` (`"fill"` or 0 to 90 exclusive), `rayCount` (integer ≥ 1). `collimated`: `widthMm` (≥ 0), `angleDeg`, `rayCount`. `gaussian`: `angleDeg`, `waistRadiusMm` (> 0), `waistZ` (mm), `m2` (≥ 1). |
 | `optics[]` | Common: `kind`, `id`, `label`, `z` (mm; first vertex of a lens). Lens, ideal lens and SLM also have `decentreMm` and `tiltDeg` (\|tilt\| < 90). |
-| `optics[]` lens | `kind: "lens"`, `flipped` (boolean), `prescription`: `partNumber` (non-empty), `vendor`, `source` (`zmx` or `drawing`), `sourceRef`, `surfaces[]` (at least 2), and optionally `designWavelengthNm` (> 0), the primary wavelength of its Zemax file. |
+| `optics[]` lens | `kind: "lens"`, `flipped` (boolean), `prescription`: `partNumber` (non-empty), `vendor`, `source` (`zmx` or `drawing`), `sourceRef`, `surfaces[]` (at least 2), and optionally `designWavelengthNm` (> 0), the primary wavelength of its Zemax file. Optionally `tuning` for a focus-tunable lens: `surface` (index of the adaptive surface in `surfaces`, unflipped order), `curvatureRange` (`[min, max]` in 1/mm, min < max), and optionally `linked` (`[{ surface, scale }]`, surfaces whose curvature is `scale` × the adaptive one's); the adaptive surface's `curvature` is the current setting. Older builds ignore `tuning` and open the lens as fixed at that curvature. |
 | lens `surfaces[]` | `curvature` (1/mm, positive = centre of curvature at +z), `conic`, `asphere` (`[A4, A6, …]`, mm^-3, mm^-5, …), `semiDiameterMm` (> 0), `thicknessToNextMm` (≥ 0), `glassAfter` (glass name, or `null` for air; `null` on the last surface). |
 | `optics[]` ideal lens | `kind: "ideal"`, `focalLengthMm` (non-zero, negative allowed), `apertureMm` (diameter, > 0). |
 | `optics[]` SLM | `kind: "slm"`, `apertureMm`, `pixelPitchUm`, `designWavelengthNm` (all > 0), `phase[]` of terms: `fresnel` (`focalLengthMm`, non-zero), `blaze` (`angleDeg`), `polynomial` (`coefficientsRad`, Σ a_k (y/R)^k for k = 1…, R = aperture/2), `table` (`yMm` strictly increasing, `phaseRad` of the same length, at least 2 points). |

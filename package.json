@@ -12,6 +12,7 @@
     "lenses": "node scripts/fetch-thorlabs.mjs",
     "catalogue": "node scripts/build-catalogue.mjs",
     "check-setup": "rolldown scripts/check-setup.ts --platform node --format esm --file node_modules/.cache/check-setup.mjs && node node_modules/.cache/check-setup.mjs",
+    "optotune": "rolldown scripts/build-optotune.ts --platform node --format esm --file node_modules/.cache/build-optotune.mjs && node node_modules/.cache/build-optotune.mjs",
     "promote-lenses": "rolldown scripts/promote-lenses.ts --platform node --format esm --file node_modules/.cache/promote-lenses.mjs && node node_modules/.cache/promote-lenses.mjs"
   },
   "devDependencies": {

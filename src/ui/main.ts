@@ -15,7 +15,7 @@ app.onFrame(({ state, trace, gaussians }) => {
   renderReadouts(app.readoutsEl, state, trace, gaussians);
   solver.render(state);
 });
-app.setCatalogueAction(() => openCatalogue(app.store));
+app.setCatalogueAction((vendor) => openCatalogue(app.store, vendor));
 if (saved && 'error' in saved) {
   showMessage(
     'Autosaved setup not loaded',
