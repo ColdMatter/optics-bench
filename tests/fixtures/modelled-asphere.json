@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "sources": [],
+  "optics": [
+    {
+      "kind": "lens",
+      "id": "asphere",
+      "label": "Asphere",
+      "z": 0,
+      "decentreMm": 0,
+      "tiltDeg": 0,
+      "flipped": true,
+      "prescription": {
+        "partNumber": "Modelled asphere",
+        "vendor": "",
+        "source": "drawing",
+        "sourceRef": "Test model: S-LAH64, EFL 12 mm and front working distance 9.0 mm at 780 nm, so tc = 5.33 mm; curved face computed for a perfect 780 nm focus, fitted as a conic plus polynomial",
+        "surfaces": [
+          {
+            "curvature": 0.10726446458278983,
+            "conic": -0.626,
+            "asphere": [
+              -5.484974600270868e-09,
+              -1.4842456917116983e-07,
+              -1.0000949744899513e-09,
+              -3.3653445380112777e-12,
+              8.290749728868796e-15,
+              2.3174071643047175e-17
+            ],
+            "semiDiameterMm": 7.5,
+            "thicknessToNextMm": 5.33,
+            "glassAfter": "S-LAH64"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 7.5,
+            "thicknessToNextMm": 0,
+            "glassAfter": null
+          }
+        ]
+      }
+    }
+  ],
+  "glasses": {}
+}

@@ -6,6 +6,7 @@ import { drawBench } from './bench/draw';
 import { attachBenchInteraction, hoverLines, type BenchHover } from './bench/interact';
 import { fitAll, resize as resizeView, type View } from './bench/view';
 import { h, isTyping, pickFile } from './controls';
+import { examples } from './examples';
 import { insertElement, kindNames, newOptic, newSource, warningsByElement, type OpticKind, type SourceKind } from './elements';
 import { benchPng, benchSvg, copyText, toCsv, toMarkdown, type ExportTables } from './export';
 import { createPropertiesPanel } from './properties';
@@ -251,22 +252,28 @@ export function createApp(root: HTMLElement, store: Store): App {
 
   // The name Save suggests: the last file opened or saved.
   let fileName = SAVE_NAME;
+  const openSetup = (text: string, name: string) => {
+    let setup: Setup;
+    try {
+      setup = parseSetup(text);
+    } catch (e) {
+      showMessage(`Could not open ${name}`, (e as Error).message);
+      return;
+    }
+    fileName = name;
+    store.apply(() => setup, `Open ${name}`);
+    store.select(null);
+    fitView();
+  };
   const openButton = h('button', { title: 'Open a setup file' }, 'Open…');
   openButton.addEventListener('click', async () => {
     const file = await pickFile('.json,application/json');
-    if (!file) return;
-    let setup: Setup;
-    try {
-      setup = parseSetup(await file.text());
-    } catch (e) {
-      showMessage(`Could not open ${file.name}`, (e as Error).message);
-      return;
-    }
-    fileName = file.name;
-    store.apply(() => setup, `Open ${file.name}`);
-    store.select(null);
-    fitView();
+    if (file) openSetup(await file.text(), file.name);
   });
+  const examplesMenu = menuButton(
+    'Examples',
+    examples.map((e, i) => ({ label: `${i + 1}. ${e.title}`, action: () => openSetup(e.text, e.fileName) })),
+  );
   const saveButton = h('button', { title: 'Save the setup as a JSON file' }, 'Save…');
   saveButton.addEventListener('click', async () => {
     const name = await saveFile(fileName, serialiseSetup(store.get().setup), SETUP_FILE);
@@ -335,6 +342,7 @@ export function createApp(root: HTMLElement, store: Store): App {
     h('span', { class: 'sep' }),
     openButton,
     saveButton,
+    examplesMenu,
     h('span', { class: 'sep' }),
     imageMenu,
     tablesMenu,

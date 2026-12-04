@@ -5,7 +5,9 @@ description: Use when asked to make, write, build or model an optics-bench setup
 
 # Creating an optics-bench setup
 
-A setup is a JSON file (`version: 1`, `sources`, `optics`, `glasses`). The **Save file format** table in `README.md` is the field reference. Working setups to copy from: `examples/basics/` has one small file per feature (each kind of source and optic, orientation, SLM terms, warnings), and `examples/tweezer-imaging/` has a full experiment model. `examples/README.md` describes both.
+A setup is a JSON file (`version: 1`, `sources`, `optics`, `glasses`). The **Save file format** table in `README.md` is the field reference. Working setups to copy from: `examples/basics/` has one small file per feature (each kind of source and optic, orientation, SLM terms, warnings), described in `examples/README.md`.
+
+**Where the file goes.** The repo is public. A model of a real lab setup (anything from a lab note, measured distances, "our imaging path") never goes in the repo: write it outside the checkout and save it to the group's Box folder, `Working folder/caftweezers/optics_bench_layouts/` (use the `box` skill), with a README beside it recording the assumptions (step 8). Only generic teaching examples go in `examples/basics/`; each one appears in the app's **Examples** menu, so give it a title in `src/ui/examples.ts`.
 
 ## Recipe
 
@@ -29,7 +31,7 @@ A setup is a JSON file (`version: 1`, `sources`, `optics`, `glasses`). The **Sav
 6. **Ids and labels.** Ids are short, readable and unique across sources and optics (`"atoms"`, `"L1"`). Labels are shown on the bench, so keep them short.
 7. **Validate:** run `npm run check-setup -- path/to/setup.json`. It parses the file as the app does and prints warnings, the paraxial and best focus per source and wavelength, Gaussian waists, and screen spots. Fix every warning you didn't intend (`overlap`, `unknown-glass`, `glass-extrapolated`, `slm-pitch-limit`, Gaussian `clipped`).
    `check-setup` prints focus and screen spots only for point and collimated sources. For a Gaussian source it prints the waists: each `z` is an absolute position and can lie behind the optic it follows (a virtual waist), and a `collimated` waist has no meaningful `z`.
-8. **Record what you assumed.** Name every value you guessed or derived (a part suffix, a pixel pitch, how a distance was measured, best or paraxial focus) and where the rest came from: in a row of `examples/README.md` for a setup under `examples/`, otherwise in your reply.
+8. **Record what you assumed.** Name every value you guessed or derived (a part suffix, a pixel pitch, how a distance was measured, best or paraxial focus) and where the rest came from: in a row of `examples/README.md` for a setup under `examples/`, in the README beside it on Box for a lab setup, otherwise in your reply.
 
 ## Generating a setup with Node
 

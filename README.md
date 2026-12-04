@@ -1,6 +1,10 @@
 # Optics bench simulator
 
-A standalone 2D optics bench simulator that runs in the browser. `npm run build` produces a single `dist/index.html` that opens from disk with no server. It was written for the CaF/Rb tweezer experiments in the ColdMatter group but has no dependency on their lab software.
+A standalone 2D optics bench simulator that runs in the browser. `npm run build` produces a single `dist/index.html` that opens from disk with no server. **[Open it in your browser](https://coldmatter.github.io/optics-bench/)**: the latest `main`, nothing to install. It was written for the CaF/Rb tweezer experiments in the ColdMatter group but has no dependency on their lab software. It is modelled on Jérôme Lodewyck's [GaussianBeam](https://gaussianbeam.sourceforge.net/), with real lenses traced surface by surface added to its Gaussian beam view ([Acknowledgements](#acknowledgements)).
+
+![The app on its default bench: a point source at 780 and 852 nm relayed by two achromats onto a screen, with a Gaussian beam expanded by two ideal lenses upstream. Below the bench are the elements table, the selected achromat's properties, the readouts with the focal shift between the wavelengths, and the focal-shift plot.](images/app.png)
+
+*The bench a first visit opens with. **Examples** loads the others.*
 
 ## What it does
 
@@ -26,7 +30,7 @@ Each lens carries the source of its prescription: a Zemax file (`zmx`) or values
 
 ## Opening it
 
-Build it once (below), then open `dist/index.html` in any modern browser, by double-clicking it or from `file://`. The file is self-contained, so it can be copied anywhere. The setup is autosaved in the browser's storage, so it is still there when you reopen the page. **Save…** asks where to save the setup file and what to call it: Chrome and Edge open the system save dialog, other browsers ask for a name and download the file. **Open…** reads one back (format below).
+Use the [hosted copy](https://coldmatter.github.io/optics-bench/), which is rebuilt from `main` on every push, or build it yourself (below) and open `dist/index.html` in any modern browser, by double-clicking it or from `file://`. The file is self-contained, so it can be copied anywhere. The setup is autosaved in the browser's storage, so it is still there when you reopen the page. **Save…** asks where to save the setup file and what to call it: Chrome and Edge open the system save dialog, other browsers ask for a name and download the file. **Open…** reads one back (format below).
 
 ## Exporting
 
@@ -84,7 +88,52 @@ A local catalogue file is `{ "version": 1, "lenses": [ { "prescription": …, "s
 
 ## Examples
 
-`examples/basics/` is a numbered series of small setups, each demonstrating one feature (sources, lens orientation, chromatic focus, apertures, screens, SLM terms, warnings, the solver), with something to try in each. `examples/tweezer-imaging/` models chromatic aberration in the CaF/Rb tweezer imaging path. `examples/README.md` describes them all.
+`examples/basics/` is a numbered series of small setups, each demonstrating one feature (sources, lens orientation, chromatic focus, apertures, screens, SLM terms, warnings, the solver), with something to try in each. The **Examples** menu in the app opens any of them, and `examples/README.md` describes them all.
+
+| | |
+| --- | --- |
+| ![A point 2 mm off axis relayed 1:1 by two achromats to an inverted image](images/off-axis-relay.svg) | ![A collimated beam through a plano-convex lens, with the rays crossing the axis over a spread of z](images/plano-convex.svg) |
+| `07-off-axis-4f-relay`: an off-axis point relayed 1:1 by two AC254-100-B, inverted | `04-plano-convex-orientation`: spherical aberration of an LA1509 at focus |
+| ![A blazed SLM steering 780 and 852 nm to slightly different heights at the focal plane](images/slm-blaze.svg) | ![An SLM Fresnel lens whose outer pixels alias, blocking the rays there](images/slm-pitch-limit.svg) |
+| `11-slm-blaze`: a blaze steers 852 nm further than 780 nm | `13-slm-pitch-limit`: beyond about 2.7 mm the phase aliases and rays are blocked |
+
+## Python
+
+`python/` is a package, `optics_bench`, that runs setups from a notebook or script with the app's own engine: `npm run build:python` bundles it into `python/optics_bench/engine.js`, which the package runs in an embedded V8 (`mini-racer`, no Node needed). Numbers are the app's to the last bit, files saved from Python open in the app and the other way round, and a setup the app would refuse is refused with the same message. Install it into a notebook's environment with
+
+```
+uv pip install "optics-bench[plot] @ git+https://github.com/ColdMatter/optics-bench#subdirectory=python"
+```
+
+or `pip install` the same. Python 3.10 or later.
+
+```python
+import numpy as np
+import optics_bench as ob
+
+setup = ob.load("examples/basics/03-gaussian-beam-and-m2.json")
+lens_z = np.linspace(50, 250, 201)
+radius = setup.scan("lens", "z", lens_z, lambda s: s.beam_radius("m1", 400))  # w (mm) at z = 400 mm
+
+best = setup.replace("lens", z=lens_z[radius.argmin()])
+best.plot(z_end=450)
+best.save("best.json")
+```
+
+A `Setup` is immutable: `replace(id, **fields)` returns a changed copy, and `scan` is a loop over `replace`. Sources and optics are addressed by id, and fields and readouts use the file's names and units (camelCase; mm, nm, degrees). `setup["L2"]` is a copy of one element and `setup.ids` lists them. Readouts take `wavelength_nm` when a source has more than one wavelength:
+
+| Method | Gives |
+| --- | --- |
+| `beam_radius(source, z)`, `beam_centre(source, z)` | A Gaussian beam's 1/e² radius or centre height at z (a number, or an array like z); NaN where the beam doesn't reach. It carries on past the end of the bench. |
+| `waists(source)`, `gaussian_warnings(source)` | As the readouts panel: waists after each powered optic, and `clipped`/`tilted` |
+| `focus(source)` | Paraxial and best focus after the last optic of a point or collimated source |
+| `focus_shift(source, min_nm, max_nm, steps)` | Paraxial focus against wavelength |
+| `screen_spot(source, screen)`, `magnification(source, screen)` | Ray heights, centroid and RMS on a screen; magnification there |
+| `warnings()` | The bench's warnings |
+| `solve(targets, variables)` | The app's solver: the solved setup and its residuals. Targets and variables as in `src/engine/solver.ts` |
+| `plot(ax=None, z_end=None)` | The bench in Matplotlib: optics, rays and Gaussian envelopes |
+
+Each call validates and traces the setup afresh, about 2 ms a scan point. Tests: `cd python && uv run pytest`.
 
 ## Development
 
@@ -95,6 +144,8 @@ npm run build   # type-check and build dist/index.html
 npm test        # unit tests
 npm run e2e     # build, then smoke test
 npm run check-setup -- examples/basics/01-point-source-ideal-lens.json   # print a setup's foci, waists and screen spots
+npm run build:python   # rebundle the engine for the Python package (a test fails until you do)
+npm run readme-images  # build, then regenerate the pictures in images/ from the examples
 ```
 
 The smoke test drives the built page in Playwright's Chromium. Download that browser once with `npx playwright install chromium`.
@@ -181,3 +232,19 @@ Example:
   "glasses": {}
 }
 ```
+
+## Licence
+
+Copyright © 2026, Imperial College London. All rights reserved.
+
+The code is released under the [BSD 3-Clause licence](LICENSE): use, change and share it freely, including in closed-source work, as long as you keep the copyright notice and licence text, and don't use Imperial's name to endorse what you make. The Python package is under the same licence. Two parts are not covered by it:
+
+- **`scripts/lib/zmf.mjs`** is a port of code from [rayopt](https://github.com/jordens/rayopt) and stays under rayopt's licence, the [GNU LGPL, version 3 or later](LICENSES/LGPL-3.0-or-later.txt) (which builds on the [GPL](LICENSES/GPL-3.0-or-later.txt)). It is a build script for the lens catalogue, not part of the app or the Python package.
+- **Lens and glass data in `src/data/`** keep their sources' terms, not this licence: the glasses come from the CC0 refractiveindex.info database, and the lens prescriptions and focal-shift curves from Thorlabs' and asphericon's published files ([Lens catalogue](#lens-catalogue)).
+
+## Acknowledgements
+
+- **[GaussianBeam](https://gaussianbeam.sourceforge.net/)** by Jérôme Lodewyck (GPL v2) inspired this app: optics placed and dragged on a table-top view of one axis, the Gaussian beam drawn as its ±w(z) envelope, and lens positions solved for a target beam. No code was taken from it.
+- **[rayopt](https://github.com/jordens/rayopt)** by Robert Jördens (LGPL-3.0): `scripts/lib/zmf.mjs` decodes Zemax `.ZMF` lens catalogues with a JavaScript port of rayopt's `zmf_read` and `zmf_obfuscate` (`rayopt/zemax.py`), and so stays under the LGPL ([Licence](#licence)). It is used only to build `src/data/thorlabs-catalogue.json` and is not part of the app.
+- **[refractiveindex.info database](https://github.com/polyanskiy/refractiveindex.info-database)** (CC0) by Mikhail Polyanskiy: every bundled glass ([Glass data](#glass-data)).
+- **Thorlabs** and **asphericon**: the bundled lens prescriptions come from their published Zemax files, and Thorlabs' focal-shift plots are used to check the tracer ([Lens catalogue](#lens-catalogue)).

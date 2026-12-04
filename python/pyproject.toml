@@ -1,0 +1,29 @@
+[project]
+name = "optics-bench"
+version = "0.1.0"
+description = "Run optics-bench setups from Python with the app's own engine"
+readme = "README.md"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = ["mini-racer>=0.14", "numpy"]
+
+[project.optional-dependencies]
+plot = ["matplotlib"]
+
+[dependency-groups]
+dev = ["pytest", "matplotlib"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["optics_bench"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+extend-select = ["I"]
+isort.known-first-party = ["optics_bench"]
