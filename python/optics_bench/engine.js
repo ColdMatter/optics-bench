@@ -26809,6 +26809,144 @@
 		});
 		return m;
 	}
+	// src/engine/planes.ts
+	/** Fields that are positions or directions: never linked, and 0 in x unless set. */
+	const POSITION_KEYS = [
+		"y",
+		"angleDeg",
+		"decentreMm"
+	];
+	/** Sizes and powers: linked (x = y) unless set in `xPlane`. */
+	const LINKABLE_KEYS = [
+		"coneHalfAngleDeg",
+		"widthMm",
+		"waistRadiusMm",
+		"waistZ",
+		"m2",
+		"focalLengthMm",
+		"apertureMm",
+		"diameterMm"
+	];
+	/** The terms of an SLM phase that are a lens in both planes: Fresnel terms and even polynomial orders. */
+	function symmetricPhase(terms) {
+		const out = [];
+		for (const term of terms) if (term.kind === "fresnel") out.push(term);
+		else if (term.kind === "polynomial") {
+			const even = term.coefficientsRad.map((a, i) => i % 2 === 1 ? a : 0);
+			if (even.some((a) => a !== 0)) out.push({
+				kind: "polynomial",
+				coefficientsRad: even
+			});
+		}
+		return out;
+	}
+	const prescriptionMemo = /* @__PURE__ */ new WeakMap();
+	/** Prescriptions a projection made flat: a cylinder seen side on, which has no power in that plane. */
+	const flattened = /* @__PURE__ */ new WeakSet();
+	/** Whether a projection flattened this prescription (a cylinder in its flat plane), so it focuses nothing there. */
+	const isFlattened = (p) => flattened.has(p);
+	/** The prescription as one plane sees it: half-widths along the local axis in that plane, flat if the lens is a cylinder seen side on. */
+	function planePrescription(p, useLocalX) {
+		const flat = p.cylindrical === true && useLocalX;
+		const rectangular = p.surfaces.some((s) => s.semiDiameterXMm !== void 0);
+		if (!flat && !p.cylindrical && !rectangular) return p;
+		const key = `${flat}|${useLocalX}`;
+		let byKey = prescriptionMemo.get(p);
+		if (!byKey) prescriptionMemo.set(p, byKey = /* @__PURE__ */ new Map());
+		let out = byKey.get(key);
+		if (!out) {
+			const { cylindrical: _, ...rest } = p;
+			out = {
+				...rest,
+				surfaces: p.surfaces.map(({ semiDiameterXMm, ...s }) => ({
+					...s,
+					semiDiameterMm: useLocalX ? semiDiameterXMm ?? s.semiDiameterMm : s.semiDiameterMm,
+					...flat ? {
+						curvature: 0,
+						conic: 0,
+						asphere: []
+					} : {}
+				}))
+			};
+			byKey.set(key, out);
+			if (flat) flattened.add(out);
+		}
+		return out;
+	}
+	function projectItem(item, plane) {
+		const bag = item;
+		const lens = item.kind === "lens" ? item : null;
+		if (plane === "y") {
+			const prescription = lens ? planePrescription(lens.prescription, lens.rotationDeg === 90) : void 0;
+			if (!("xPlane" in bag) && !(lens && ("rotationDeg" in lens || prescription !== lens.prescription))) return item;
+			const { xPlane: _x, rotationDeg: _r, ...rest } = bag;
+			return lens ? {
+				...rest,
+				prescription
+			} : rest;
+		}
+		const { xPlane, rotationDeg: _r, ...rest } = bag;
+		const out = { ...rest };
+		for (const key of POSITION_KEYS) if (key in out) out[key] = 0;
+		if ("tiltDeg" in out) out.tiltDeg = 0;
+		const { phase, ...x } = xPlane ?? {};
+		Object.assign(out, x);
+		if (item.kind === "slm") out.phase = phase ?? symmetricPhase(item.phase);
+		if (lens) out.prescription = planePrescription(lens.prescription, lens.rotationDeg !== 90);
+		return out;
+	}
+	function project(setup, plane) {
+		const sources = setup.sources.map((s) => projectItem(s, plane));
+		const optics = setup.optics.map((o) => projectItem(o, plane));
+		return sources.every((s, i) => s === setup.sources[i]) && optics.every((o, i) => o === setup.optics[i]) ? setup : {
+			...setup,
+			sources,
+			optics
+		};
+	}
+	function deepEqual(a, b) {
+		if (a === b) return true;
+		if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+		if (Array.isArray(a) !== Array.isArray(b)) return false;
+		const ka = Object.keys(a);
+		const kb = Object.keys(b);
+		if (ka.length !== kb.length) return false;
+		return ka.every((k) => k in b && deepEqual(a[k], b[k]));
+	}
+	function sameElement(a, b) {
+		const ba = a;
+		const bb = b;
+		const keys = /* @__PURE__ */ new Set([...Object.keys(ba), ...Object.keys(bb)]);
+		for (const k of keys) if (k === "prescription" ? ba[k] !== bb[k] : !deepEqual(ba[k], bb[k])) return false;
+		return true;
+	}
+	const projectionMemo = /* @__PURE__ */ new WeakMap();
+	function projections(setup) {
+		let found = projectionMemo.get(setup);
+		if (!found) {
+			const y = project(setup, "y");
+			const x = project(setup, "x");
+			const identical = x.sources.every((s, i) => sameElement(s, y.sources[i])) && x.optics.every((o, i) => sameElement(o, y.optics[i]));
+			found = {
+				y,
+				x: identical ? y : x,
+				identical
+			};
+			projectionMemo.set(setup, found);
+		}
+		return found;
+	}
+	/**
+	* An ordinary single-plane setup for one plane, with the same ids. The y projection of a setup with
+	* nothing per-plane is the setup itself; when the planes are identical, the x projection is the y one.
+	*/
+	function projectToPlane(setup, plane) {
+		return projections(setup)[plane];
+	}
+	/** Whether both planes project to the same setup, so tracing one serves for both. */
+	function planesIdentical(setup) {
+		return projections(setup).identical;
+	}
 	// src/engine/slm.ts
 	const NM_TO_MM$2 = 1e-6;
 	function tableDerivatives(yMm, phaseRad) {
@@ -26930,11 +27068,13 @@
 		];
 	}
 	// src/engine/optic.ts
-	/** Whether the element focuses: an ideal lens with an infinite focal length (no power in this plane) does not. */
-	/** Whether a waist is worth recording after the optic: not an aperture or screen, an ideal lens with no power, or a flat plate. */
+	/**
+	* Whether the optic focuses, so a waist is worth recording after it: not an aperture or screen, an ideal lens
+	* with no power in this plane, or a cylindrical lens a projection flattened. Any other lens counts, as it always has.
+	*/
 	function hasPower(o) {
 		if (o.kind === "ideal") return Number.isFinite(o.focalLengthMm);
-		if (o.kind === "lens") return o.prescription.surfaces.some((s) => s.curvature !== 0 || s.asphere.some((a) => a !== 0));
+		if (o.kind === "lens") return !isFlattened(o.prescription);
 		return o.kind === "slm";
 	}
 	/** Axial [start, end] of an element, ignoring tilt. */
@@ -27655,139 +27795,6 @@
 			for (const screen of screens) out.get(screen.id).push(byScreen.get(screen.id));
 		}
 		return out;
-	}
-	// src/engine/planes.ts
-	/** Fields that are positions or directions: never linked, and 0 in x unless set. */
-	const POSITION_KEYS = [
-		"y",
-		"angleDeg",
-		"decentreMm"
-	];
-	/** Sizes and powers: linked (x = y) unless set in `xPlane`. */
-	const LINKABLE_KEYS = [
-		"coneHalfAngleDeg",
-		"widthMm",
-		"waistRadiusMm",
-		"waistZ",
-		"m2",
-		"focalLengthMm",
-		"apertureMm",
-		"diameterMm"
-	];
-	/** The terms of an SLM phase that are a lens in both planes: Fresnel terms and even polynomial orders. */
-	function symmetricPhase(terms) {
-		const out = [];
-		for (const term of terms) if (term.kind === "fresnel") out.push(term);
-		else if (term.kind === "polynomial") {
-			const even = term.coefficientsRad.map((a, i) => i % 2 === 1 ? a : 0);
-			if (even.some((a) => a !== 0)) out.push({
-				kind: "polynomial",
-				coefficientsRad: even
-			});
-		}
-		return out;
-	}
-	const prescriptionMemo = /* @__PURE__ */ new WeakMap();
-	/** The prescription as one plane sees it: half-widths along the local axis in that plane, flat if the lens is a cylinder seen side on. */
-	function planePrescription(p, useLocalX) {
-		const flat = p.cylindrical === true && useLocalX;
-		const rectangular = p.surfaces.some((s) => s.semiDiameterXMm !== void 0);
-		if (!flat && !p.cylindrical && !rectangular) return p;
-		const key = `${flat}|${useLocalX}`;
-		let byKey = prescriptionMemo.get(p);
-		if (!byKey) prescriptionMemo.set(p, byKey = /* @__PURE__ */ new Map());
-		let out = byKey.get(key);
-		if (!out) {
-			const { cylindrical: _, ...rest } = p;
-			out = {
-				...rest,
-				surfaces: p.surfaces.map(({ semiDiameterXMm, ...s }) => ({
-					...s,
-					semiDiameterMm: useLocalX ? semiDiameterXMm ?? s.semiDiameterMm : s.semiDiameterMm,
-					...flat ? {
-						curvature: 0,
-						conic: 0,
-						asphere: []
-					} : {}
-				}))
-			};
-			byKey.set(key, out);
-		}
-		return out;
-	}
-	function projectItem(item, plane) {
-		const bag = item;
-		const lens = item.kind === "lens" ? item : null;
-		if (plane === "y") {
-			const prescription = lens ? planePrescription(lens.prescription, lens.rotationDeg === 90) : void 0;
-			if (!("xPlane" in bag) && !(lens && ("rotationDeg" in lens || prescription !== lens.prescription))) return item;
-			const { xPlane: _x, rotationDeg: _r, ...rest } = bag;
-			return lens ? {
-				...rest,
-				prescription
-			} : rest;
-		}
-		const { xPlane, rotationDeg: _r, ...rest } = bag;
-		const out = { ...rest };
-		for (const key of POSITION_KEYS) if (key in out) out[key] = 0;
-		if ("tiltDeg" in out) out.tiltDeg = 0;
-		const { phase, ...x } = xPlane ?? {};
-		Object.assign(out, x);
-		if (item.kind === "slm") out.phase = phase ?? symmetricPhase(item.phase);
-		if (lens) out.prescription = planePrescription(lens.prescription, lens.rotationDeg !== 90);
-		return out;
-	}
-	function project(setup, plane) {
-		const sources = setup.sources.map((s) => projectItem(s, plane));
-		const optics = setup.optics.map((o) => projectItem(o, plane));
-		return sources.every((s, i) => s === setup.sources[i]) && optics.every((o, i) => o === setup.optics[i]) ? setup : {
-			...setup,
-			sources,
-			optics
-		};
-	}
-	function deepEqual(a, b) {
-		if (a === b) return true;
-		if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-		if (Array.isArray(a) !== Array.isArray(b)) return false;
-		const ka = Object.keys(a);
-		const kb = Object.keys(b);
-		if (ka.length !== kb.length) return false;
-		return ka.every((k) => k in b && deepEqual(a[k], b[k]));
-	}
-	function sameElement(a, b) {
-		const ba = a;
-		const bb = b;
-		const keys = /* @__PURE__ */ new Set([...Object.keys(ba), ...Object.keys(bb)]);
-		for (const k of keys) if (k === "prescription" ? ba[k] !== bb[k] : !deepEqual(ba[k], bb[k])) return false;
-		return true;
-	}
-	const projectionMemo = /* @__PURE__ */ new WeakMap();
-	function projections(setup) {
-		let found = projectionMemo.get(setup);
-		if (!found) {
-			const y = project(setup, "y");
-			const x = project(setup, "x");
-			const identical = x.sources.every((s, i) => sameElement(s, y.sources[i])) && x.optics.every((o, i) => sameElement(o, y.optics[i]));
-			found = {
-				y,
-				x: identical ? y : x,
-				identical
-			};
-			projectionMemo.set(setup, found);
-		}
-		return found;
-	}
-	/**
-	* An ordinary single-plane setup for one plane, with the same ids. The y projection of a setup with
-	* nothing per-plane is the setup itself; when the planes are identical, the x projection is the y one.
-	*/
-	function projectToPlane(setup, plane) {
-		return projections(setup)[plane];
-	}
-	/** Whether both planes project to the same setup, so tracing one serves for both. */
-	function planesIdentical(setup) {
-		return projections(setup).identical;
 	}
 	// src/engine/io.ts
 	var SetupFormatError = class extends Error {

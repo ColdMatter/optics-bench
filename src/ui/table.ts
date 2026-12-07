@@ -52,16 +52,24 @@ const POSITION_HEADING: Record<ViewMode, string> = {
 /** The elements table as text, in the table's order, at full precision. */
 export function elementsExport(setup: Setup, warnings: Map<Id, string[]>): ExportTables {
   const ordered: Item[] = [...setup.sources, ...sortedByAxialStart(setup.optics)];
+  const fullOrNone = (v: number) => (v === Infinity ? 'none' : formatFull(v));
+  // A value per plane, "y / x", once x has its own; otherwise the one value, as before there were two planes.
+  const planesText = (item: Item, key: PlaneKey) => {
+    const y = planeValue(item, key, 'y') as number;
+    const own = (item as { xPlane?: Record<string, unknown> }).xPlane;
+    return own && key in own ? `${fullOrNone(y)} / ${fullOrNone(planeValue(item, key, 'x') as number)}` : fullOrNone(y);
+  };
   const rows = ordered.map((item, i) => {
     const previous = ordered[i - 1];
-    const part = item.kind === 'ideal' ? `f ${formatFull(item.focalLengthMm)} mm` : partText(item);
+    const part = item.kind === 'ideal' ? `f ${planesText(item, 'focalLengthMm')} mm` : partText(item);
+    const position: PlaneKey | null = isSource(item) ? 'y' : 'decentreMm' in item ? 'decentreMm' : null;
     return [
       shortKind[item.kind],
       item.label,
       formatFull(item.z),
       previous ? formatFull(item.z - previous.z) : '',
       part === '—' ? '' : part,
-      formatFull(isSource(item) ? item.y : 'decentreMm' in item ? item.decentreMm : NaN),
+      position ? planesText(item, position) : '',
       (warnings.get(item.id) ?? []).join('; '),
     ];
   });

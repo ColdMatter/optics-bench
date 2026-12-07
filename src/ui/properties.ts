@@ -158,10 +158,10 @@ function fieldRow(label: string, unit: string, control: Control, extra?: Node): 
   );
 }
 
-/** What the panel's layout depends on: a change rebuilds it. */
 /** A field's y and x rows, kept side by side on one line of the fields grid. */
 const planeRows = (y: HTMLElement, x: HTMLElement) => h('div', { class: 'plane-rows' }, y, x);
 
+/** What the panel's layout depends on: a change rebuilds it. */
 function shapeOf(item: Item | undefined, phasePlane: Plane): string {
   if (!item) return '';
   const phase = item.kind === 'slm' ? (planeValue(item, 'phase', phasePlane) as PhaseTerm[]).map((t) => t.kind).join(',') : '';

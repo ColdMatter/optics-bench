@@ -48,6 +48,11 @@ export function symmetricPhase(terms: PhaseTerm[]): PhaseTerm[] {
 
 // One projected prescription per (prescription, flat, local axis), so memos keyed by prescription keep working.
 const prescriptionMemo = new WeakMap<LensPrescription, Map<string, LensPrescription>>();
+/** Prescriptions a projection made flat: a cylinder seen side on, which has no power in that plane. */
+const flattened = new WeakSet<LensPrescription>();
+
+/** Whether a projection flattened this prescription (a cylinder in its flat plane), so it focuses nothing there. */
+export const isFlattened = (p: LensPrescription): boolean => flattened.has(p);
 
 /** The prescription as one plane sees it: half-widths along the local axis in that plane, flat if the lens is a cylinder seen side on. */
 function planePrescription(p: LensPrescription, useLocalX: boolean): LensPrescription {
@@ -69,6 +74,7 @@ function planePrescription(p: LensPrescription, useLocalX: boolean): LensPrescri
       })),
     };
     byKey.set(key, out);
+    if (flat) flattened.add(out);
   }
   return out;
 }

@@ -123,7 +123,7 @@ describe('gaussian trace extent and blocking', () => {
   });
 });
 
-test('a flat plate (a cylinder seen in its flat plane) records no waist', () => {
+test('a cylinder seen in its flat plane records no waist; a plate placed as a lens still does', () => {
   const plate = {
     kind: 'lens' as const, id: 'plate', label: 'Plate', z: 50, decentreMm: 0, tiltDeg: 0, flipped: false,
     prescription: {
@@ -134,8 +134,15 @@ test('a flat plate (a cylinder seen in its flat plane) records no waist', () => 
       ],
     },
   };
+  // As before there were two planes: any catalogue lens records a waist after it.
   const t = traceGaussian(source({ wavelengthsNm: [780] }), [plate, ideal({ z: 100 })], 780, glasses, 300);
-  expect(t.waists.map((w) => w.afterOpticId)).toEqual([null, 'i']);
+  expect(t.waists.map((w) => w.afterOpticId)).toEqual([null, 'plate', 'i']);
+
+  const cylinder = { ...plate, prescription: { ...plate.prescription, cylindrical: true as const, surfaces: plate.prescription.surfaces.map((x, i) => (i ? x : { ...x, curvature: 0.02 })) } };
+  const setup: Setup = { version: 1, sources: [source({ wavelengthsNm: [780] })], optics: [{ ...cylinder, rotationDeg: 90 }, ideal({ z: 100 })], glasses: {} };
+  const y = projectToPlane(setup, 'y');
+  const flat = traceGaussian(y.sources[0] as GaussianSource, y.optics, 780, glasses, 300);
+  expect(flat.waists.map((w) => w.afterOpticId)).toEqual([null, 'i']);
 });
 
 describe('two planes: round and elliptical', () => {

@@ -599,7 +599,8 @@ function centreAt(g: GaussianTrace, z: number): number | null {
 /**
  * Screen points of a beam's upper and lower envelope edges, one pair of runs per segment in view. The edges sit
  * at ±w about the centre line of `about`: the beam's own, or, for the other plane's beam drawn as an outline,
- * this plane's beam, since the other plane's centre is a position on an axis this view doesn't show.
+ * this plane's beam, since the other plane's centre is a position on an axis this view doesn't show. An
+ * outline leaves out where its width is this plane's, so a round beam gets none.
  */
 export function envelopeEdges(view: View, g: GaussianTrace, about: GaussianTrace = g): [Pt[], Pt[]][] {
   const runs: [Pt[], Pt[]][] = [];
@@ -612,16 +613,27 @@ export function envelopeEdges(view: View, g: GaussianTrace, about: GaussianTrace
     const waistZ = s.zStart - s.qStart.re;
     if (waistZ > lo && waistZ < hi) zs.push(waistZ);
     zs.sort((a, b) => a - b);
-    const upper: Pt[] = [];
-    const lower: Pt[] = [];
+    let upper: Pt[] = [];
+    let lower: Pt[] = [];
+    const endRun = () => {
+      if (upper.length > 1) runs.push([upper, lower]);
+      upper = [];
+      lower = [];
+    };
     for (const z of zs) {
       const w = radiusAt(g, z);
       const y = centreAt(about, z);
       if (w === null || !Number.isFinite(w) || y === null) continue;
+      // An outline over this plane's own edge adds nothing: leave it out where the widths agree.
+      const own = about === g ? null : radiusAt(about, z);
+      if (own !== null && Math.abs(w - own) <= 1e-6 * Math.max(w, own)) {
+        endRun();
+        continue;
+      }
       upper.push(toScreen(view, z, y + w));
       lower.push(toScreen(view, z, y - w));
     }
-    if (upper.length > 1) runs.push([upper, lower]);
+    endRun();
   }
   return runs;
 }

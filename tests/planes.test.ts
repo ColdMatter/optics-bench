@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import gaussianExample from '../examples/basics/03-gaussian-beam-and-m2.json?raw';
 import { traceGaussian } from '../src/engine/gaussian';
-import { makeGlassLookup } from '../src/engine/glass';
+import { focusPerWavelength } from '../src/engine/focus';
+import { makeGlassLookup, refractiveIndex } from '../src/engine/glass';
 import { parseSetup } from '../src/engine/io';
 import { flipPrescription } from '../src/engine/lens';
 import { hasPower } from '../src/engine/optic';
@@ -196,4 +197,16 @@ describe('link helpers', () => {
     const moved = withPlaneValue(raised, 'y', 'x', 0.5);
     expect([moved.y, planeValue(moved, 'y', 'x')]).toEqual([2, 0.5]);
   });
+});
+
+test('a cylinder in its flat plane shifts the focus as a plate does, t(1 − 1/n)', () => {
+  // A point 200 mm before an f = 100 ideal lens images at 400; the cylinder sits in the converging beam.
+  const src = point({ coneHalfAngleDeg: 1, wavelengthsNm: [780] });
+  const focusIn = (optics: Optic[], plane: 'x' | 'y') => focusPerWavelength(projectToPlane(setupOf([src], optics), plane), src.id)[0]!.paraxialZ!;
+  const bare = focusIn([ideal({ z: 200 })], 'x');
+  const shifted = focusIn([ideal({ z: 200 }), lens({ z: 300 })], 'x');
+  const t = cylinder.surfaces.reduce((sum, s) => sum + s.thicknessToNextMm, 0);
+  const n = refractiveIndex(makeGlassLookup()(cylinder.surfaces[0]!.glassAfter!)!, 780);
+  expect(shifted - bare).toBeCloseTo(t * (1 - 1 / n), 6);
+  expect(Math.abs(focusIn([ideal({ z: 200 }), lens({ z: 300 })], 'y') - bare)).toBeGreaterThan(10);
 });

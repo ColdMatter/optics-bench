@@ -2,7 +2,7 @@ import { traceGaussians } from '../engine/gaussian';
 import { parseSetup, serialiseSetup } from '../engine/io';
 import { planesIdentical, projectToPlane } from '../engine/planes';
 import { traceSetup } from '../engine/trace';
-import type { GaussianTrace, Plane, Setup, SetupTrace } from '../engine/types';
+import type { GaussianTrace, Plane, Setup, SetupTrace, TraceWarning } from '../engine/types';
 import { drawBench, drawSplitBench } from './bench/draw';
 import { attachBenchInteraction, hoverLines, type BenchHover } from './bench/interact';
 import { readViewMode, saveViewMode, stripAt, stripsFor, withView, type Strip, type ViewMode } from './bench/layout';
@@ -71,6 +71,11 @@ export function computeResults(setup: Setup): TraceResults {
   const y = planeResults(projectToPlane(setup, 'y'));
   const x = identical ? y : planeResults(projectToPlane(setup, 'x'));
   return { ...y, planes: { y, x }, identical };
+}
+
+/** Trace warnings from both planes; x adds its own only when the planes differ. */
+function bothPlanesWarnings(r: TraceResults): TraceWarning[] {
+  return r.identical ? r.trace.warnings : [...r.planes.y.trace.warnings, ...r.planes.x.trace.warnings];
 }
 
 function emptyResults(setup: Setup): TraceResults {
@@ -318,7 +323,7 @@ export function createApp(root: HTMLElement, store: Store): App {
   };
   const elementsTables = (): ExportTables => {
     const { setup } = store.get();
-    return elementsExport(setup, warningsByElement(setup, results().trace.warnings));
+    return elementsExport(setup, warningsByElement(setup, bothPlanesWarnings(results())));
   };
   const readoutsTables = (): ExportTables => {
     return readoutsExport(store.get().setup, results());
@@ -451,7 +456,7 @@ export function createApp(root: HTMLElement, store: Store): App {
     pending = false;
     const state = store.get();
     const frame: Frame = { state, toggles, ...results() };
-    const warnings = warningsByElement(state.setup, frame.trace.warnings);
+    const warnings = warningsByElement(state.setup, bothPlanesWarnings(frame));
     table.render(state, warnings);
     props.render(state, warnings);
     undoButton.disabled = !store.canUndo();

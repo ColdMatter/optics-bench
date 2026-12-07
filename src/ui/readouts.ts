@@ -740,7 +740,8 @@ export function renderReadouts(el: HTMLElement, state: AppState, results: TraceR
   }
   const { setup, selectedId } = state;
   const last = view.last;
-  if (last && last.setup === setup && last.selectedId === selectedId && last.results === results) return;
+  // Each frame is a new object, but its `planes` is the app's cached result for this setup.
+  if (last && last.setup === setup && last.selectedId === selectedId && last.results.planes === results.planes) return;
   view.last = { setup, selectedId, results };
   const current = view;
   view.rerender = () => renderPlot(current, setup, selectedId);

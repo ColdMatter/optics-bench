@@ -257,6 +257,19 @@ describe('two planes', () => {
     expect(lines).toEqual(['z 0.00 mm   x 0.500 mm', 'S1 780 nm: w_y = 1.000 mm, w_x = 300 µm']);
   });
 
+  test("no outline where the other plane's width is this plane's", () => {
+    // Round, through a lens decentred in y: the planes differ, the widths never do.
+    const s: Setup = {
+      version: 1,
+      sources: [{ kind: 'gaussian', id: 'g', label: 'S1', z: 0, y: 0, wavelengthsNm: [780], angleDeg: 0, waistRadiusMm: 1, waistZ: 0, m2: 1 }],
+      optics: [{ kind: 'ideal', id: 'l', label: 'L1', z: 100, decentreMm: 0.5, tiltDeg: 0, focalLengthMm: 100, apertureMm: 25 }],
+      glasses: {},
+    };
+    const [gy, gx] = (['y', 'x'] as const).map((plane) => traceGaussians(projectToPlane(s, plane), 300)[0]!);
+    expect(envelopeEdges(view, gx!, gy!)).toEqual([]);
+    expect(envelopeEdges(view, gy!).length).toBeGreaterThan(0);
+  });
+
   test("the other plane's outline is drawn about this plane's centre line", () => {
     // 2 mm above the axis in y and 3 mm to the side in x: in the side view the x outline must sit about y = 2.
     const s: Setup = {
