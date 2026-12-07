@@ -13,6 +13,7 @@ A standalone 2D optics bench simulator that runs in the browser. `npm run build`
 - Propagates Gaussian beams through the paraxial (ABCD) behaviour of the real surfaces and draws the ±w(z) envelope.
 - Treats an SLM as a 1D phase profile that bends each ray by the local phase gradient.
 - Reads out paraxial and best focus per wavelength, the focal shift between wavelengths, Gaussian waists and screen spot statistics.
+- Reads out both planes once they differ for a source: a y and an x column per wavelength, with a row that exists in one plane only (a waist after a lens with power in x alone, say) showing "—" in the other. Under **Both planes**, a Gaussian beam gets where it is round (w_x = w_y), or "never", and its ellipticity w_min/w_max at each screen. A point or collimated source gets its astigmatic focus difference z_x − z_y, shown only when the source is on axis in both planes and nothing in its path is decentred or tilted.
 - Gives the magnification from every upstream source to each screen, per wavelength. For a point source it is dy′/dy of the spot centroid: how far the spot on the screen moves per mm the source moves, signed, so negative means inverted. It works on axis, includes aberrations and distortion, and is the usual imaging magnification at an image plane. Because it follows the centroid of the traced rays, an aberrated spot's M depends on the cone the source launches. Point sources also get the object-side RMS, the spot's RMS divided by |M|: its blur referred back to the object, ignoring diffraction. For a collimated source it is the signed separation of the two edge rays on the screen over the launch width (the beam expansion; it reads "edge ray blocked" if either is clipped). For a Gaussian source it is w at the screen over w at the source.
 - Shows a selected lens's effective focal length and front and back working distances at every source wavelength (the d line, 587.6 nm, if there are no sources), both paraxial and as the best focus with the clear aperture filled, in the lens's current orientation. Front is from the first vertex back to the point imaged to infinity; back is from the last vertex to the focus of collimated light.
 - Solves for lens positions that meet Gaussian beam-size targets.
@@ -36,7 +37,7 @@ Use the [hosted copy](https://coldmatter.github.io/optics-bench/), which is rebu
 
 - **Export image ▸ SVG** saves the bench as a vector image, framed as it is on screen (pan, zoom or **Fit** first), with rays and Gaussian beams as the **Show** toggles have them. It is always in the light theme on white, without the hover line or selection highlight. SVG stays sharp at any size and opens in Inkscape or Illustrator for editing; it is the one to use for papers and posters.
 - **Export image ▸ PNG** saves the same picture at three times the on-screen resolution, for slides and chat.
-- **Export tables** saves the elements table or the readouts as CSV, named after the setup file. Elements are at full precision; readouts are as displayed, units included, with one block per source and rows under a screen named "Screen: quantity".
+- **Export tables** saves the elements table or the readouts as CSV, named after the setup file. Elements are at full precision; readouts are as displayed, units included, with one block per source and rows under a screen named "Screen: quantity". When a source's planes differ, its columns are headed "780 nm y", "780 nm x", and a **Both planes** value sits in the first of its two columns.
 - **Copy**, in the Elements and Readouts headers, copies the same tables to the clipboard as Markdown.
 
 ## Controls
@@ -66,6 +67,8 @@ Use the [hosted copy](https://coldmatter.github.io/optics-bench/), which is rebu
 In a single-plane view the other plane's beams are drawn as dashed outlines. The choice is remembered.
 
 Every value can also be typed into the elements table or the properties panel. Editing in one place updates the others. The table's **Δz** column gives each element's distance in z from the row above it.
+
+A size or power (a waist, M², a focal length, an aperture or diameter, a beam width or cone) is one value for both planes until you turn off its **x = y** toggle in the properties panel; then it has a y and an x value, and turning the toggle back on takes y's. Once unlinked, an ideal lens's focal length or an aperture's diameter can be `none` in one plane: no power there (an ideal cylindrical lens) or open there (a slit). Positions and directions (height, angle, decentre) always have a y and an x row, x being 0 unless set. A cylindrical lens shows the plane it is curved in and a 0°/90° rotation about the axis. An SLM's **y | x** switch picks which plane's phase terms you edit; until you edit them, x follows y's lens terms (Fresnel and even polynomial orders). The table's position column, and an ideal lens's f, edit the plane on view in **Side · y** or **Top · x**, and read "y / x" in **Stacked** and **Split**.
 
 ## Importing a lens
 

@@ -840,6 +840,11 @@ table.readout-table th.ro-title {
   text-align: left;
 }
 
+/* A Both planes value covers its wavelength's y and x columns. */
+table.readout-table td[colspan] {
+  text-align: center;
+}
+
 table.readout-table thead th {
   padding-bottom: 2px;
   font-size: 12px;

@@ -1,7 +1,25 @@
 import { describe, expect, test } from 'vitest';
 import type { FocusResult } from '../src/engine/focus';
-import type { GaussianTrace, Setup, Source } from '../src/engine/types';
-import { describeWarnings, focusRows, formatLength, gaussianRows, isOffAxis, magnificationCell, objectSideRmsCell, type ReadoutRow } from '../src/ui/readouts';
+import { focusPerWavelength } from '../src/engine/focus';
+import { ellipticityAt, roundAt } from '../src/engine/gaussian';
+import { parseSetup } from '../src/engine/io';
+import type { GaussianTrace, IdealLens, Setup, Source } from '../src/engine/types';
+import { computeResults } from '../src/ui/app';
+import { examples } from '../src/ui/examples';
+import { toCsv } from '../src/ui/export';
+import {
+  describeWarnings,
+  focusRows,
+  formatLength,
+  gaussianRows,
+  isOffAxis,
+  magnificationCell,
+  objectSideRmsCell,
+  readoutsExport,
+  sourceReadout,
+  twoPlaneReadout,
+  type ReadoutRow,
+} from '../src/ui/readouts';
 
 const row = (rows: ReadoutRow[], label: string) => rows.find((r) => r.label === label);
 const texts = (r: ReadoutRow | undefined) => r?.cells.map((c) => c?.text ?? null);
@@ -169,5 +187,74 @@ describe('magnificationCell', () => {
     expect(objectSideRmsCell({ wavelengthNm: 780, value: -2 }, 0.004)).toEqual({ text: '2.00 µm' });
     expect(objectSideRmsCell({ wavelengthNm: 780, value: 0 }, 0.004)).toBeNull();
     expect(objectSideRmsCell({ wavelengthNm: 780, value: null, reason: 'no-rays' }, 0.004)).toBeNull();
+  });
+});
+
+describe('two planes', () => {
+  const load = (name: string) => parseSetup(examples.find((e) => e.fileName === name)!.text);
+  const labelsOf = (setup: Setup) => Object.fromEntries([...setup.sources, ...setup.optics].map((e) => [e.id, e.label]));
+  const readout = (setup: Setup, i = 0) => twoPlaneReadout(setup, setup.sources[i]!, computeResults(setup), labelsOf(setup));
+  const ideal = (over: Partial<IdealLens>): IdealLens => ({ kind: 'ideal', id: 'l', label: 'L1', z: 100, decentreMm: 0, tiltDeg: 0, focalLengthMm: 100, apertureMm: 25, ...over });
+  /** 1 mm by 0.5 mm, round nowhere until a lens of 50 mm in x only. */
+  const elliptical = (optics: Setup['optics']): Setup => ({
+    version: 1,
+    sources: [{ kind: 'gaussian', id: 'g', label: 'G', z: 0, y: 0, wavelengthsNm: [780], angleDeg: 0, waistRadiusMm: 1, waistZ: 0, m2: 1, xPlane: { waistRadiusMm: 0.5 } }],
+    optics,
+    glasses: {},
+  });
+
+  test('a symmetric setup reads out exactly as before', () => {
+    for (const name of ['06-chromatic-achromat.json', '03-gaussian-beam-and-m2.json']) {
+      const setup = load(name);
+      const r = computeResults(setup);
+      expect(r.identical).toBe(true);
+      for (const source of setup.sources) {
+        expect(twoPlaneReadout(setup, source, r, labelsOf(setup))).toEqual(sourceReadout(setup, source, r.trace, r.gaussians, labelsOf(setup)));
+      }
+    }
+  });
+
+  test('an elliptical beam has y and x columns and round-at', () => {
+    const screen = { kind: 'screen' as const, id: 'sc', label: 'Camera', z: 300 };
+    const setup = elliptical([ideal({ focalLengthMm: Infinity, xPlane: { focalLengthMm: 50 } }), screen]);
+    const out = readout(setup);
+    expect(out.planes).toEqual(['y', 'x']);
+    expect(out.wavelengthsNm).toEqual([780, 780]);
+    const r = computeResults(setup);
+    const roots = roundAt(r.planes.y.gaussians[0]!, r.planes.x.gaussians[0]!);
+    expect(roots.length).toBeGreaterThan(0);
+    const round = row(out.rows, 'Round at z')!;
+    expect(round.cells[0]).toMatchObject({ text: roots.map((z) => `${z.toFixed(3)} mm`).join(', '), span: 2 });
+    expect(round.cells[1]).toBeNull();
+    const e = ellipticityAt(r.planes.y.gaussians[0]!, r.planes.x.gaussians[0]!, 300)!;
+    expect(texts(row(out.rows, 'Ellipticity w_min/w_max at Camera'))).toEqual([e.toPrecision(3), null]);
+    // The waist after the x-only lens is in x alone.
+    expect(texts(row(out.rows, 'After L1'))?.[0]).toBe('—');
+  });
+
+  test('never round reads never', () => {
+    expect(texts(row(readout(elliptical([])).rows, 'Round at z'))).toEqual(['never', null]);
+  });
+
+  test('astigmatism shows only on axis', () => {
+    const point = (y: number): Setup => ({
+      version: 1,
+      sources: [{ kind: 'point', id: 's', label: 'S', z: 0, y, wavelengthsNm: [780], coneHalfAngleDeg: 2, rayCount: 11 }],
+      optics: [ideal({ z: 200, focalLengthMm: 120, xPlane: { focalLengthMm: 100 } })],
+      glasses: {},
+    });
+    const onAxis = point(0);
+    const r = computeResults(onAxis);
+    const [fy, fx] = (['y', 'x'] as const).map((p) => focusPerWavelength(r.planes[p].setup, 's')[0]!.paraxialZ!);
+    const astig = row(readout(onAxis).rows, 'Astigmatism z_x − z_y')!;
+    expect(astig.cells[0]).toMatchObject({ text: `${fx! - fy! < 0 ? '' : '+'}${formatLength(fx! - fy!)}`, span: 2 });
+    expect(row(readout(point(1)).rows, 'Astigmatism z_x − z_y')).toBeUndefined();
+  });
+
+  test('export flattens spans', () => {
+    const setup = elliptical([]);
+    const csv = toCsv(readoutsExport(setup, computeResults(setup)));
+    expect(csv).toContain('780 nm y,780 nm x');
+    expect(csv).toMatch(/Both planes: Round at z,never,\r?\n/);
   });
 });

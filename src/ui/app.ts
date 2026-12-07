@@ -321,8 +321,7 @@ export function createApp(root: HTMLElement, store: Store): App {
     return elementsExport(setup, warningsByElement(setup, results().trace.warnings));
   };
   const readoutsTables = (): ExportTables => {
-    const { trace, gaussians } = results();
-    return readoutsExport(store.get().setup, trace, gaussians);
+    return readoutsExport(store.get().setup, results());
   };
   const imageMenu = menuButton('Export image', [
     { label: 'SVG (vector)…', action: () => void saveFile(exportName('', SVG_FILE), benchSvg(picture()), SVG_FILE) },

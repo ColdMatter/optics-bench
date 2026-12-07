@@ -11,9 +11,9 @@ if (!root) throw new Error('index.html has no #app element');
 const saved = readAutosave();
 const app = createApp(root, createStore(saved && 'setup' in saved ? saved.setup : defaultSetup()));
 const solver = createSolverPanel(app.solverEl, app.store);
-app.onFrame(({ state, trace, gaussians }) => {
-  renderReadouts(app.readoutsEl, state, trace, gaussians);
-  solver.render(state);
+app.onFrame((frame) => {
+  renderReadouts(app.readoutsEl, frame.state, frame);
+  solver.render(frame.state);
 });
 app.setCatalogueAction(() => openCatalogue(app.store));
 if (saved && 'error' in saved) {
