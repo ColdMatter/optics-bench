@@ -121,3 +121,18 @@ describe('gaussian trace extent and blocking', () => {
     expect(t.centre.points[t.centre.points.length - 1]).toEqual([30, 0]);
   });
 });
+
+test('a flat plate (a cylinder seen in its flat plane) records no waist', () => {
+  const plate = {
+    kind: 'lens' as const, id: 'plate', label: 'Plate', z: 50, decentreMm: 0, tiltDeg: 0, flipped: false,
+    prescription: {
+      partNumber: 'plate', vendor: '', source: 'zmx' as const, sourceRef: '',
+      surfaces: [
+        { curvature: 0, conic: 0, asphere: [], semiDiameterMm: 10, thicknessToNextMm: 5, glassAfter: 'N-BK7' },
+        { curvature: 0, conic: 0, asphere: [], semiDiameterMm: 10, thicknessToNextMm: 0, glassAfter: null },
+      ],
+    },
+  };
+  const t = traceGaussian(source({ wavelengthsNm: [780] }), [plate, ideal({ z: 100 })], 780, glasses, 300);
+  expect(t.waists.map((w) => w.afterOpticId)).toEqual([null, 'i']);
+});

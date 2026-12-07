@@ -82,7 +82,10 @@ export function launchRays(source: Source, optics: Optic[], wavelengthNm: number
         hi = radians(source.coneHalfAngleDeg);
         lo = -hi;
       } else {
-        const first = sortedByAxialStart(optics.filter((o) => opticExtent(o)[0] >= source.z))[0];
+        // An aperture open in this plane (a slit seen along its length) doesn't limit the fan: aim past it.
+        const first = sortedByAxialStart(optics.filter((o) => opticExtent(o)[0] >= source.z)).find(
+          (o) => !(o.kind === 'aperture' && !Number.isFinite(o.diameterMm)),
+        );
         const edges = first && apertureEdges(first);
         const distance = first ? first.z - source.z : 0;
         if (edges && distance > 0) {

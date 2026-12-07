@@ -26931,9 +26931,11 @@
 	}
 	// src/engine/optic.ts
 	/** Whether the element focuses: an ideal lens with an infinite focal length (no power in this plane) does not. */
+	/** Whether a waist is worth recording after the optic: not an aperture or screen, an ideal lens with no power, or a flat plate. */
 	function hasPower(o) {
 		if (o.kind === "ideal") return Number.isFinite(o.focalLengthMm);
-		return o.kind === "lens" || o.kind === "slm";
+		if (o.kind === "lens") return o.prescription.surfaces.some((s) => s.curvature !== 0 || s.asphere.some((a) => a !== 0));
+		return o.kind === "slm";
 	}
 	/** Axial [start, end] of an element, ignoring tilt. */
 	function opticExtent(o) {
@@ -27107,7 +27109,7 @@
 					hi = radians(source.coneHalfAngleDeg);
 					lo = -hi;
 				} else {
-					const first = sortedByAxialStart(optics.filter((o) => opticExtent(o)[0] >= source.z))[0];
+					const first = sortedByAxialStart(optics.filter((o) => opticExtent(o)[0] >= source.z)).find((o) => !(o.kind === "aperture" && !Number.isFinite(o.diameterMm)));
 					const edges = first && apertureEdges(first);
 					const distance = first ? first.z - source.z : 0;
 					if (edges && distance > 0) {

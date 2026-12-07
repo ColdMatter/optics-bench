@@ -3,9 +3,11 @@ import { slmAbcd, slmHitHeight, traceSlm } from './slm';
 import type { Abcd, GlassLookup, Optic, Ray } from './types';
 
 /** Whether the element focuses: an ideal lens with an infinite focal length (no power in this plane) does not. */
+/** Whether a waist is worth recording after the optic: not an aperture or screen, an ideal lens with no power, or a flat plate. */
 export function hasPower(o: Optic): boolean {
   if (o.kind === 'ideal') return Number.isFinite(o.focalLengthMm);
-  return o.kind === 'lens' || o.kind === 'slm';
+  if (o.kind === 'lens') return o.prescription.surfaces.some((s) => s.curvature !== 0 || s.asphere.some((a) => a !== 0));
+  return o.kind === 'slm';
 }
 
 /** Axial [start, end] of an element, ignoring tilt. */

@@ -242,3 +242,10 @@ describe('achromat extrapolation', () => {
     expect(names.sort()).toEqual(['N-BK7', 'N-SF5']);
   });
 });
+
+test('fill aims past a slit that is open in this plane, at the next optic', () => {
+  const slit = aperture({ z: 40, diameterMm: Infinity });
+  const rays = launchRays(point({ coneHalfAngleDeg: 'fill' }), [slit, ideal({ z: 80, apertureMm: 20 })], 780);
+  expect(Math.atan2(rays.at(-1)!.dy, rays.at(-1)!.dz)).toBeCloseTo(Math.atan2(10, 80), 12);
+  expect(rays.every((r) => Number.isFinite(r.dy))).toBe(true);
+});
