@@ -1,6 +1,6 @@
 /** Exports: the bench as SVG or PNG, and the elements and readouts tables as CSV or Markdown. */
 import type { GaussianTrace, Plane, SetupTrace } from '../engine/types';
-import { drawBench } from './bench/draw';
+import { drawBench, drawSplitBench, type SplitHalf } from './bench/draw';
 import { SvgContext } from './bench/svg';
 import type { View } from './bench/view';
 import type { AppState } from './store';
@@ -72,7 +72,8 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 /** One strip of the bench as drawn: its plane's setup, rays and beams, and the other plane's beams. */
-export interface PictureStrip {
+export interface PlaneStrip {
+  kind: 'plane';
   view: View;
   topPx: number;
   state: AppState;
@@ -81,6 +82,17 @@ export interface PictureStrip {
   plane: Plane;
   otherGaussians: GaussianTrace[];
 }
+
+/** The split view: y above the axis, x below. */
+export interface SplitStrip {
+  kind: 'split';
+  view: View;
+  topPx: number;
+  y: SplitHalf;
+  x: SplitHalf;
+}
+
+export type PictureStrip = PlaneStrip | SplitStrip;
 
 /** The bench as laid out on screen: one strip, or two stacked. */
 export interface BenchPicture {
@@ -95,14 +107,15 @@ const EXPORT_BACKGROUND = '#ffffff';
 
 /** The bench as it is framed on screen, in the light theme on white, without hover or selection marks. */
 function drawPicture(ctx: CanvasRenderingContext2D, pixelRatio: number, p: BenchPicture): void {
+  const opts = { showRays: p.showRays, showGaussian: p.showGaussian, hoverZ: null, hoverId: null, lightTheme: true, pixelRatio };
   for (const strip of p.strips) {
+    if (strip.kind === 'split') {
+      const unselected = (half: SplitHalf) => ({ ...half, state: { ...half.state, selectedId: null } });
+      drawSplitBench(ctx, strip.view, unselected(strip.y), unselected(strip.x), { ...opts, showRays: false });
+      continue;
+    }
     drawBench(ctx, strip.view, { ...strip.state, selectedId: null }, strip.trace, strip.gaussians, {
-      showRays: p.showRays,
-      showGaussian: p.showGaussian,
-      hoverZ: null,
-      hoverId: null,
-      lightTheme: true,
-      pixelRatio,
+      ...opts,
       plane: strip.plane,
       otherGaussians: strip.otherGaussians,
       ...(p.strips.length > 1 ? { topPx: strip.topPx } : {}),

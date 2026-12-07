@@ -2,7 +2,8 @@ import { describe, expect, test } from 'vitest';
 import { hitTest, hoverLines, pick } from '../src/ui/bench/interact';
 import { measurementMarks } from '../src/ui/bench/draw';
 import { traceGaussians } from '../src/engine/gaussian';
-import { fitAll, fitAllPlanes, pan, toScreen, toWorld, zoomAbout, type View } from '../src/ui/bench/view';
+import { fitAll, fitAllPlanes, fitSplit, pan, toScreen, toWorld, zoomAbout, type View } from '../src/ui/bench/view';
+import { radiusAt } from '../src/engine/gaussian';
 import { catalogue } from '../src/ui/elements';
 import { readViewMode, saveViewMode, stripAt, stripsFor, VIEW_MODE_KEY, withView } from '../src/ui/bench/layout';
 import { projectToPlane } from '../src/engine/planes';
@@ -278,6 +279,17 @@ describe('stacked layout', () => {
     expect(views.x.zMax).toBe(views.y.zMax);
     expect(views.x.yMax - views.x.yMin).toBeLessThan(views.y.yMax - views.y.yMin);
     expect([views.x.widthPx, views.x.heightPx]).toEqual([800, 200]);
+  });
+
+  test("split view's transverse range is symmetric and covers both planes", () => {
+    const v = fitSplit({ planes }, 800, 400);
+    expect(v.yMin).toBe(-v.yMax);
+    for (let z = v.zMin; z <= v.zMax; z += (v.zMax - v.zMin) / 50) {
+      for (const g of [...planes.y.gaussians, ...planes.x.gaussians]) {
+        const w = radiusAt(g, z);
+        if (w !== null) expect(v.yMax).toBeGreaterThanOrEqual(w);
+      }
+    }
   });
 
   test('panning one strip pans both in z', () => {

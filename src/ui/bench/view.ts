@@ -161,3 +161,13 @@ export function fitAllPlanes(results: { planes: Record<Plane, PlaneDrawing> }, w
   const zMax = Math.max(y.zMax, x.zMax);
   return { y: { ...y, zMin, zMax }, x: { ...x, zMin, zMax } };
 }
+
+/**
+ * The split view: y above the axis, x mirrored below it, so its transverse range is symmetric about the
+ * axis and reaches as far as either plane does on either side.
+ */
+export function fitSplit(results: { planes: Record<Plane, PlaneDrawing> }, widthPx: number, heightPx: number): View {
+  const { y, x } = fitAllPlanes(results, widthPx, heightPx);
+  const reach = Math.max(Math.abs(y.yMin), Math.abs(y.yMax), Math.abs(x.yMin), Math.abs(x.yMax));
+  return { ...y, yMin: -reach, yMax: reach };
+}

@@ -235,18 +235,23 @@ export interface BenchLayout {
   setView(plane: Plane, view: View): void;
 }
 
-/** The plane a strip shows; a split strip is the subject of Task 10, until when it is y. */
-const planeOfStrip = (strip: Strip): Plane => (strip.plane === 'x' ? 'x' : 'y');
-
 export function attachBenchInteraction(canvas: HTMLCanvasElement, store: Store, layout: BenchLayout, hooks: BenchHooks = {}): void {
-  let gesture: ((Drag | Pan) & { plane: Plane; topPx: number }) | null = null;
+  let gesture: ((Drag | Pan) & { plane: Plane; topPx: number; mirrorAxisPx: number | null }) | null = null;
   let gestureCount = 0;
 
-  /** The strip under a canvas point, the point in that strip's own pixels, and the setup as its plane sees it. */
+  /**
+   * The strip under a canvas point, the plane there, the point's height in that strip's own pixels (in the
+   * split view's lower half, reflected about the axis, where x is drawn mirrored), and the setup as the plane
+   * sees it. `mirrorAxisPx` is that axis, or null.
+   */
   const at = (px: number, pyCanvas: number) => {
     const strip = layout.stripAt(pyCanvas);
-    const plane = planeOfStrip(strip);
-    return { strip, plane, view: strip.view, py: pyCanvas - strip.topPx, shown: projectToPlane(store.get().setup, plane) };
+    const raw = pyCanvas - strip.topPx;
+    const axis = strip.plane === 'split' ? toScreen(strip.view, 0, 0)[1] : null;
+    const mirrorAxisPx = axis !== null && raw > axis ? axis : null;
+    const plane: Plane = strip.plane === 'split' ? (mirrorAxisPx === null ? 'y' : 'x') : strip.plane;
+    const py = mirrorAxisPx === null ? raw : 2 * mirrorAxisPx - raw;
+    return { strip, plane, view: strip.view, py, mirrorAxisPx, shown: projectToPlane(store.get().setup, plane) };
   };
   const local = (e: { clientX: number; clientY: number }): Pt => {
     const rect = canvas.getBoundingClientRect();
@@ -263,7 +268,7 @@ export function attachBenchInteraction(canvas: HTMLCanvasElement, store: Store, 
   canvas.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     const [px, pyCanvas] = local(e);
-    const { view, py, plane, shown, strip } = at(px, pyCanvas);
+    const { view, py, plane, shown, strip, mirrorAxisPx } = at(px, pyCanvas);
     const { setup, selectedId } = store.get();
     const picked = pick(view, shown, px, py);
     if (picked?.kind === 'measurement') {
@@ -273,7 +278,7 @@ export function attachBenchInteraction(canvas: HTMLCanvasElement, store: Store, 
     }
     const id = picked?.id ?? null;
     canvas.setPointerCapture?.(e.pointerId);
-    const where = { plane, topPx: strip.topPx };
+    const where = { plane, topPx: strip.topPx, mirrorAxisPx };
     if (id) {
       const measureFrom = e.shiftKey && !e.altKey && selectedId !== id && findElement(setup, selectedId) ? selectedId : null;
       if (!measureFrom) store.select(id);
@@ -282,7 +287,9 @@ export function attachBenchInteraction(canvas: HTMLCanvasElement, store: Store, 
       gesture = { kind: 'element', id, axis, startPx: px, startPy: py, start, key: `drag:${id}:${++gestureCount}`, measureFrom, ...where };
       canvas.style.cursor = axis === 'y' && heightOf(start, plane) === null ? 'not-allowed' : 'grabbing';
     } else {
-      gesture = { kind: 'pan', lastPx: px, lastPy: py, downPx: px, downPy: py, moved: false, ...where };
+      // A pan works in the strip's own pixels, unreflected: the whole view moves with the pointer.
+      const rawPy = pyCanvas - strip.topPx;
+      gesture = { kind: 'pan', lastPx: px, lastPy: rawPy, downPx: px, downPy: rawPy, moved: false, ...where };
     }
     e.preventDefault();
   });
@@ -292,12 +299,13 @@ export function attachBenchInteraction(canvas: HTMLCanvasElement, store: Store, 
     if (gesture) {
       // A gesture stays in the strip it started in, wherever the pointer goes.
       const view = stripView(gesture.topPx);
-      const py = pyCanvas - gesture.topPx;
+      const raw = pyCanvas - gesture.topPx;
+      const py = gesture.kind === 'element' && gesture.mirrorAxisPx !== null ? 2 * gesture.mirrorAxisPx - raw : raw;
       if (gesture.kind === 'pan') {
         if (!gesture.moved && Math.hypot(px - gesture.downPx, py - gesture.downPy) <= CLICK_SLOP_PX) return;
         gesture.moved = true;
         canvas.style.cursor = 'move';
-        layout.setView(gesture.plane, pan(view, px - gesture.lastPx, py - gesture.lastPy));
+        layout.setView(layout.stripAt(gesture.topPx).plane === 'x' ? 'x' : 'y', pan(view, px - gesture.lastPx, py - gesture.lastPy));
         gesture.lastPx = px;
         gesture.lastPy = py;
         reportHover(px, pyCanvas, null);
@@ -367,10 +375,13 @@ export function attachBenchInteraction(canvas: HTMLCanvasElement, store: Store, 
     (e) => {
       e.preventDefault();
       const [px, pyCanvas] = local(e);
-      const { view, py, plane } = at(px, pyCanvas);
+      const { view, strip } = at(px, pyCanvas);
       // Browsers turn Shift+wheel into horizontal scrolling.
       const delta = (e.deltaY || e.deltaX) * (e.deltaMode === 1 ? WHEEL_LINE_PX : 1);
-      layout.setView(plane, zoomAbout(view, px, py, Math.exp(-delta * WHEEL_ZOOM_PER_PX), e.shiftKey ? 'y' : 'both'));
+      // A split strip's view is y's; it zooms about the pointer as drawn, unreflected.
+      const viewPlane: Plane = strip.plane === 'x' ? 'x' : 'y';
+      const zoomed = zoomAbout(view, px, pyCanvas - strip.topPx, Math.exp(-delta * WHEEL_ZOOM_PER_PX), e.shiftKey ? 'y' : 'both');
+      layout.setView(viewPlane, zoomed);
       const after = at(px, pyCanvas);
       reportHover(px, pyCanvas, hitTest(after.view, after.shown, px, after.py));
     },

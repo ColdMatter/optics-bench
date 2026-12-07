@@ -671,7 +671,7 @@ function haloText(ctx: CanvasRenderingContext2D, text: string, x: number, y: num
   ctx.fillText(text, x, y);
 }
 
-function drawScaleBars(ctx: CanvasRenderingContext2D, view: View, theme: Theme, plane: Plane) {
+function drawScaleBars(ctx: CanvasRenderingContext2D, view: View, theme: Theme, plane: string) {
   const zMm = niceLength(110 / pxPerMmZ(view));
   const yMm = niceLength(64 / pxPerMmY(view));
   const zPx = zMm * pxPerMmZ(view);
@@ -820,4 +820,63 @@ export function drawBench(
     ctx.stroke();
   }
   ctx.restore();
+}
+
+/** One plane's half of the split view. */
+export interface SplitHalf {
+  state: AppState;
+  trace: SetupTrace;
+  gaussians: GaussianTrace[];
+}
+
+/**
+ * The split view: the y plane above the axis and the x plane below it, mirrored (an x height h is drawn at
+ * −h), so a beam's two widths meet at the axis. Beams only: rays crossing the axis would read wrongly. Labels,
+ * arrows and the legend come from the y plane and are drawn upright.
+ */
+export function drawSplitBench(ctx: CanvasRenderingContext2D, view: View, y: SplitHalf, x: SplitHalf, opts: DrawOptions): void {
+  const theme = opts.lightTheme ? LIGHT_THEME : readTheme(ctx.canvas);
+  const scale = opts.pixelRatio ?? ctx.canvas.width / view.widthPx;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  const axisPx = toScreen(view, 0, 0)[1];
+  const { selectedId } = y.state;
+
+  drawAxis(ctx, view, theme);
+  if (opts.hoverZ !== null) drawHoverLine(ctx, view, opts.hoverZ, theme);
+  const drawHalf = (half: SplitHalf, mirror: boolean) => {
+    ctx.save();
+    ctx.beginPath();
+    if (mirror) ctx.rect(0, axisPx, view.widthPx, Math.max(view.heightPx - axisPx, 0));
+    else ctx.rect(0, 0, view.widthPx, Math.max(axisPx, 0));
+    ctx.clip();
+    // Reflect about the axis line: screen y → 2·axis − y.
+    if (mirror) ctx.setTransform(scale, 0, 0, -scale, 0, 2 * axisPx * scale);
+    const { setup } = half.state;
+    const warned = warnedIds(half.trace);
+    for (const item of [...setup.optics, ...setup.sources]) {
+      if (item.id === selectedId) halo(ctx, view, item, theme.accent, 0.3);
+      else if (item.id === opts.hoverId) halo(ctx, view, item, theme.accent, 0.14);
+    }
+    if (opts.showGaussian) for (const g of half.gaussians) drawGaussian(ctx, view, g);
+    for (const o of setup.optics) drawOptic(ctx, view, o, theme, warned.has(o.id) ? theme.warn : theme.stroke);
+    for (const src of setup.sources) drawSource(ctx, view, src, theme.text);
+    ctx.restore();
+  };
+  drawHalf(y, false);
+  drawHalf(x, true);
+
+  const setup = y.state.setup;
+  drawMeasurements(ctx, measurementMarks(view, setup), theme, selectedId);
+  for (const item of [...setup.optics, ...setup.sources]) drawLabel(ctx, view, item, theme, item.id === selectedId);
+  ctx.font = FONT;
+  // At the right-hand end, clear of the sources, which usually sit on the axis at the left.
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'bottom';
+  haloText(ctx, '↑ y', view.widthPx - 8, axisPx - 3, theme);
+  ctx.textBaseline = 'top';
+  haloText(ctx, '↓ x', view.widthPx - 8, axisPx + 3, theme);
+  drawLegend(ctx, view, setup, theme);
+  drawScaleBars(ctx, view, theme, 'y, x');
 }

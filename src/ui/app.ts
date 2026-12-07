@@ -3,14 +3,14 @@ import { parseSetup, serialiseSetup } from '../engine/io';
 import { planesIdentical, projectToPlane } from '../engine/planes';
 import { traceSetup } from '../engine/trace';
 import type { GaussianTrace, Plane, Setup, SetupTrace } from '../engine/types';
-import { drawBench } from './bench/draw';
+import { drawBench, drawSplitBench } from './bench/draw';
 import { attachBenchInteraction, hoverLines, type BenchHover } from './bench/interact';
 import { readViewMode, saveViewMode, stripAt, stripsFor, withView, type Strip, type ViewMode } from './bench/layout';
-import { fitAll, fitAllPlanes, type View } from './bench/view';
+import { fitAllPlanes, fitSplit, type View } from './bench/view';
 import { h, isTyping, pickFile } from './controls';
 import { examples } from './examples';
 import { insertElement, kindNames, newOptic, newSource, warningsByElement, type OpticKind, type SourceKind } from './elements';
-import { benchPng, benchSvg, copyText, toCsv, toMarkdown, type BenchPicture, type ExportTables } from './export';
+import { benchPng, benchSvg, copyText, toCsv, toMarkdown, type BenchPicture, type ExportTables, type PictureStrip } from './export';
 import { createPropertiesPanel } from './properties';
 import { readoutsExport } from './readouts';
 import type { AppState, Store } from './store';
@@ -312,20 +312,9 @@ export function createApp(root: HTMLElement, store: Store): App {
   // Exports are named after the setup file.
   const exportName = (suffix: string, kind: FileKind) => `${fileName.replace(/\.json$/i, '')}${suffix}${kind.ext}`;
   const picture = (): BenchPicture => {
-    const r = results();
     const all = strips();
     const last = all[all.length - 1]!;
-    return {
-      strips: all.map((strip) => {
-        const plane = stripPlane(strip);
-        const shown = r.planes[plane];
-        const otherGaussians = r.identical ? [] : r.planes[plane === 'y' ? 'x' : 'y'].gaussians;
-        return { view: strip.view, topPx: strip.topPx, state: { ...store.get(), setup: shown.setup }, trace: shown.trace, gaussians: shown.gaussians, plane, otherGaussians };
-      }),
-      widthPx: last.view.widthPx,
-      heightPx: last.topPx + last.view.heightPx,
-      ...toggles,
-    };
+    return { strips: all.map(pictureStrip), widthPx: last.view.widthPx, heightPx: last.topPx + last.view.heightPx, ...toggles };
   };
   const elementsTables = (): ExportTables => {
     const { setup } = store.get();
@@ -366,6 +355,8 @@ export function createApp(root: HTMLElement, store: Store): App {
     b.addEventListener('click', () => {
       const next = { ...toggles, [key]: !toggles[key] };
       if (!next.showRays && !next.showGaussian) return;
+      // Split draws beams only, so they stay on there.
+      if (viewMode === 'split' && !next.showGaussian) return;
       toggles = next;
       for (const fn of [...toggleListeners]) fn(toggles);
       requestFrame();
@@ -383,6 +374,10 @@ export function createApp(root: HTMLElement, store: Store): App {
       viewMode = mode;
       saveViewMode(mode);
       hover = null;
+      if (mode === 'split' && !toggles.showGaussian) {
+        toggles = { ...toggles, showGaussian: true };
+        for (const fn of [...toggleListeners]) fn(toggles);
+      }
       fitView();
       requestFrame();
     });
@@ -467,6 +462,8 @@ export function createApp(root: HTMLElement, store: Store): App {
     raysToggle.setAttribute('aria-pressed', String(toggles.showRays));
     gaussianToggle.setAttribute('aria-pressed', String(toggles.showGaussian));
     for (const [mode, b] of viewButtons) b.setAttribute('aria-pressed', String(viewMode === mode));
+    raysToggle.disabled = viewMode === 'split';
+    raysToggle.title = viewMode === 'split' ? "Rays aren't drawn in Split view: rays crossing the axis would read wrongly" : '';
     drawBenchNow();
     for (const fn of [...frameListeners]) fn(frame);
   }
@@ -479,31 +476,39 @@ export function createApp(root: HTMLElement, store: Store): App {
   let hover: BenchHover | null = null;
   let benchDrawPending: number | null = null;
   const benchSize = (): [number, number] => [bench.clientWidth, bench.clientHeight];
-  const fitPlane = (plane: Plane, width: number, height: number) => {
-    const r = results().planes[plane];
-    return fitAll(r.setup, r.trace, width, height, r.gaussians);
-  };
   /** The height of one strip in the current layout. */
   const stripHeight = (height: number) => (viewMode === 'stacked' ? Math.max(1, Math.floor(height / 2)) : height);
-  function fitView() {
+  /** Fits both planes' views to the current layout. */
+  function fitViews() {
     const [width, height] = benchSize();
-    const fitted = fitAllPlanes(results(), Math.max(width, 1), stripHeight(Math.max(height, 1)));
-    views.y = fitted.y;
-    views.x = fitted.x;
+    const [w, h] = [Math.max(width, 1), Math.max(height, 1)];
+    const fitted = fitAllPlanes(results(), w, stripHeight(h));
+    const y = viewMode === 'split' ? fitSplit(results(), w, h) : fitted.y;
+    views.y = y;
+    views.x = { ...fitted.x, zMin: y.zMin, zMax: y.zMax };
+  }
+  function fitView() {
+    fitViews();
     requestBenchDraw();
   }
   const planeView = (plane: Plane): View => {
-    const [width, height] = benchSize();
     const v = views[plane];
-    if (!v || v.widthPx < 2 || v.heightPx < 2) views[plane] = fitPlane(plane, width, stripHeight(height));
+    if (!v || v.widthPx < 2 || v.heightPx < 2) fitViews();
     return views[plane]!;
   };
   const strips = (): Strip[] => {
     const [width, height] = benchSize();
     return stripsFor(viewMode, { y: planeView('y'), x: planeView('x') }, Math.max(width, 1), Math.max(height, 1));
   };
-  /** The plane a strip shows: split shows y until Task 10 draws its halves. */
-  const stripPlane = (strip: Strip): Plane => (strip.plane === 'x' ? 'x' : 'y');
+  /** What a strip draws: one plane with the other's beams as outlines, or both halves of the split view. */
+  const pictureStrip = (strip: Strip): PictureStrip => {
+    const r = results();
+    const half = (plane: Plane) => ({ state: { ...store.get(), setup: r.planes[plane].setup }, trace: r.planes[plane].trace, gaussians: r.planes[plane].gaussians });
+    if (strip.plane === 'split') return { kind: 'split', view: strip.view, topPx: strip.topPx, y: half('y'), x: half('x') };
+    const plane = strip.plane;
+    const otherGaussians = r.identical ? [] : r.planes[plane === 'y' ? 'x' : 'y'].gaussians;
+    return { kind: 'plane', view: strip.view, topPx: strip.topPx, ...half(plane), plane, otherGaussians };
+  };
   /** Matches the canvas's pixel size to its CSS size and the device pixel ratio; true if it changed. */
   const syncCanvasSize = (): boolean => {
     const dpr = window.devicePixelRatio || 1;
@@ -536,19 +541,24 @@ export function createApp(root: HTMLElement, store: Store): App {
     benchDrawPending = null;
     if (!benchCtx) return;
     syncCanvasSize();
-    const r = results();
     const all = strips();
+    const opts = {
+      ...toggles,
+      hoverZ: hover?.z ?? null,
+      hoverId: hover?.id ?? null,
+      pixelRatio: benchCanvas.width / Math.max(bench.clientWidth, 1),
+    };
     for (const strip of all) {
-      const plane = stripPlane(strip);
-      const shown = r.planes[plane];
-      drawBench(benchCtx, strip.view, { ...store.get(), setup: shown.setup }, shown.trace, shown.gaussians, {
-        ...toggles,
-        hoverZ: hover?.z ?? null,
-        hoverId: hover?.id ?? null,
-        plane,
-        otherGaussians: r.identical ? [] : r.planes[plane === 'y' ? 'x' : 'y'].gaussians,
-        pixelRatio: benchCanvas.width / Math.max(bench.clientWidth, 1),
-        ...(all.length > 1 ? { topPx: strip.topPx } : {}),
+      const drawn = pictureStrip(strip);
+      if (drawn.kind === 'split') {
+        drawSplitBench(benchCtx, drawn.view, drawn.y, drawn.x, { ...opts, showRays: false });
+        continue;
+      }
+      drawBench(benchCtx, drawn.view, drawn.state, drawn.trace, drawn.gaussians, {
+        ...opts,
+        plane: drawn.plane,
+        otherGaussians: drawn.otherGaussians,
+        ...(all.length > 1 ? { topPx: drawn.topPx } : {}),
       });
     }
     renderTooltip();
