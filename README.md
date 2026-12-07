@@ -173,11 +173,11 @@ The shared catalogue has no room for glass substitutes. A glass you replaced wit
 
 ## Save file format
 
-A setup is a JSON file written by `serialiseSetup` and read by `parseSetup` (`src/engine/io.ts`). Lengths are in mm, wavelengths in nm and angles in degrees. Every number must be finite. `version` is `1`, or `2` when the file has `measurements`, so that older builds refuse it rather than silently drop the arrows; a file with a higher version is rejected as made by a newer version. Errors name the offending path, e.g. `optics[2].focalLengthMm: expected a non-zero number`. Ids must be unique across `sources`, `optics` and `measurements` together.
+A setup is a JSON file written by `serialiseSetup` and read by `parseSetup` (`src/engine/io.ts`). Lengths are in mm, wavelengths in nm and angles in degrees. Every number must be finite, except where `null` means none (below). `version` is the lowest that holds the setup: `1`, `2` when the file has `measurements`, or `3` when it uses the x plane (below), so that older builds refuse a file rather than silently drop what they can't read; a file with a higher version is rejected as made by a newer version. Errors name the offending path, e.g. `optics[2].focalLengthMm: expected a non-zero number`. Ids must be unique across `sources`, `optics` and `measurements` together.
 
 | Field | Contents |
 | --- | --- |
-| `version` | `1`, or `2` with `measurements` |
+| `version` | `1`, `2` with `measurements`, or `3` with anything in the x plane |
 | `sources[]` | `kind` (`point`, `collimated`, `gaussian`), `id`, `label`, `z`, `y` (mm), `wavelengthsNm` (non-empty, each > 0). `point`: `coneHalfAngleDeg` (`"fill"` or 0 to 90 exclusive), `rayCount` (integer ≥ 1). `collimated`: `widthMm` (≥ 0), `angleDeg`, `rayCount`. `gaussian`: `angleDeg`, `waistRadiusMm` (> 0), `waistZ` (mm), `m2` (≥ 1). |
 | `optics[]` | Common: `kind`, `id`, `label`, `z` (mm; first vertex of a lens). Lens, ideal lens and SLM also have `decentreMm` and `tiltDeg` (\|tilt\| < 90). |
 | `optics[]` lens | `kind: "lens"`, `flipped` (boolean), `prescription`: `partNumber` (non-empty), `vendor`, `source` (`zmx` or `drawing`), `sourceRef`, `surfaces[]` (at least 2), and optionally `designWavelengthNm` (> 0), the primary wavelength of its Zemax file. |
@@ -186,6 +186,8 @@ A setup is a JSON file written by `serialiseSetup` and read by `parseSetup` (`sr
 | `optics[]` SLM | `kind: "slm"`, `apertureMm`, `pixelPitchUm`, `designWavelengthNm` (all > 0), `phase[]` of terms: `fresnel` (`focalLengthMm`, non-zero), `blaze` (`angleDeg`), `polynomial` (`coefficientsRad`, Σ a_k (y/R)^k for k = 1…, R = aperture/2), `table` (`yMm` strictly increasing, `phaseRad` of the same length, at least 2 points). |
 | `optics[]` aperture | `kind: "aperture"`, `decentreMm`, `diameterMm` (> 0). |
 | `optics[]` screen | `kind: "screen"` (no further fields). |
+| x plane (version 3) | The fields above are the y plane (the side view). **Sizes and powers** — `coneHalfAngleDeg`, `widthMm`, `waistRadiusMm`, `waistZ`, `m2`, `focalLengthMm`, `apertureMm`, `diameterMm` — are either one value for both planes or `{ "x": …, "y": … }`, each checked like the single value. `focalLengthMm` and `diameterMm` may be `null` in one plane, meaning no power or open there (an ideal cylindrical lens, a slit), but not in both. **Positions and directions** have a separate optional x field, 0 when absent: `x` (a source's height in x), `angleXDeg`, `decentreXMm`. An SLM may have `phaseX`, its terms in x; without it x has the Fresnel terms and even polynomial orders of `phase`. `tiltDeg` is in y only. A lens may have `rotationDeg` (`90`, or absent for 0) about the axis, swapping its local x and y. |
+| cylindrical lens | `prescription.cylindrical: true`: curved in the lens's local y as `surfaces[]` says, flat in its local x. A surface may have `semiDiameterXMm` (> 0), its half-width in local x for a rectangular part; `semiDiameterMm` is then the local-y half-width. |
 | `measurements[]` | Optional. Dimension arrows on the bench: `id`, `a` and `b` (ids of two different sources or optics). The distance is \|z<sub>b</sub> − z<sub>a</sub>\|, so it isn't stored. |
 | `glasses` | Map from glass name to `{ name, formula (1, 2, 3 or "constant" — refractiveindex.info formula number), coefficients (non-empty, wavelengths in µm), rangeUm: [min, max] }`. Lenses refer to these, or to the bundled glasses, by name. |
 
