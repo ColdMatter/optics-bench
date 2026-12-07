@@ -163,8 +163,9 @@ export function parseZmx(text: string, vendor = '', fileName?: string): LensPres
 
   // A cylindrical part is one rectangle: where its faces' files disagree on the x half-width (Thorlabs'
   // LJ1054L1 gives 14 and 25.5 mm), the smallest is its clear aperture, so every face takes that.
-  const xWidths = lensSurfaces.map((t) => t.semiDiameterXMm ?? t.semiDiameterMm);
-  if (cylindrical && lensSurfaces.some((t) => t.semiDiameterXMm !== undefined) && new Set(xWidths).size > 1) {
+  // Only faces with an x half-width of their own (SQAP) say anything about the rectangle's length.
+  const xWidths = lensSurfaces.flatMap((t) => (t.semiDiameterXMm === undefined ? [] : [t.semiDiameterXMm]));
+  if (cylindrical && new Set(xWidths).size > 1) {
     const narrowest = Math.min(...xWidths);
     for (const t of lensSurfaces) t.semiDiameterXMm = narrowest;
   }

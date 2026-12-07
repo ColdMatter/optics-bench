@@ -1,6 +1,4 @@
 import { focusPerWavelength, focusShiftCurve, isOffAxis, screenMagnifications, screenStats, type FocusResult, type Magnification } from '../engine/focus';
-
-export { isOffAxis };
 import { ellipticityAt, radiusAt, roundRegions, type RoundRegions } from '../engine/gaussian';
 import type { GaussianTrace, Id, Optic, Plane, Screen, Setup, SetupTrace, Source, TraceWarning } from '../engine/types';
 import type { TraceResults } from './app';
@@ -9,6 +7,8 @@ import { formatFull, h, numberControl, type Control } from './controls';
 import { kindNames } from './elements';
 import type { ExportTable, ExportTables } from './export';
 import type { AppState } from './store';
+
+export { isOffAxis };
 
 export const OFF_AXIS_NOTE = 'Tangential (meridional) rays only — sagittal focus not computed';
 const NO_RAYS = 'No rays reach this point';
