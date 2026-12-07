@@ -23,12 +23,39 @@ export interface SurfaceShape {
 }
 
 export type Id = string;
+
+/** The two transverse planes: y (the side view, and the only plane before x was added) and x (the top view). */
+export type Plane = 'x' | 'y';
+
+/**
+ * What differs in the x plane, under the same names as the y-plane fields.
+ * - A size or power absent here equals its y value (linked).
+ * - A position, direction or decentre absent here is 0 (`y` here is the source's height in x).
+ * - An absent `phase` is `symmetricPhase` of the y phase (its lens terms).
+ * In either plane, `focalLengthMm` or `diameterMm` = Infinity means none: no power, or open.
+ */
+export interface XPlane {
+  y?: number;
+  angleDeg?: number;
+  decentreMm?: number;
+  coneHalfAngleDeg?: number | 'fill';
+  widthMm?: number;
+  waistRadiusMm?: number;
+  waistZ?: number;
+  m2?: number;
+  focalLengthMm?: number;
+  apertureMm?: number;
+  diameterMm?: number;
+  phase?: PhaseTerm[];
+}
+
 interface SourceBase {
   id: Id;
   label: string;
   z: number;
   y: number;
   wavelengthsNm: number[];
+  xPlane?: XPlane;
 }
 export interface PointSource extends SourceBase {
   kind: 'point';
@@ -51,6 +78,8 @@ export interface GaussianSource extends SourceBase {
 export type Source = PointSource | CollimatedSource | GaussianSource;
 
 export interface PrescriptionSurface extends SurfaceShape {
+  /** Half-width in the lens's local x, for a rectangular part; absent means `semiDiameterMm` (the local-y half-width). */
+  semiDiameterXMm?: number;
   thicknessToNextMm: number;
   glassAfter: string | null; // null = air; last surface has thickness 0, glass null
 }
@@ -62,6 +91,8 @@ export interface LensPrescription {
   surfaces: PrescriptionSurface[];
   /** The primary wavelength of the lens's Zemax file, which its quoted focal length refers to. */
   designWavelengthNm?: number;
+  /** A cylinder: curved in its local y as the surfaces say, flat in its local x. */
+  cylindrical?: true;
 }
 
 interface Placed {
@@ -69,12 +100,16 @@ interface Placed {
   label: string;
   z: number; // first vertex (lens) or plane
   decentreMm: number;
+  /** In the y plane only. */
   tiltDeg: number;
+  xPlane?: XPlane;
 }
 export interface CatalogueLens extends Placed {
   kind: 'lens';
   prescription: LensPrescription;
   flipped: boolean;
+  /** Rotation about the axis: absent means 0 (the lens's local y is the bench's y); 90 swaps local x and y. */
+  rotationDeg?: 90;
 }
 export interface IdealLens extends Placed {
   kind: 'ideal';
@@ -100,6 +135,7 @@ export interface Aperture {
   z: number;
   decentreMm: number;
   diameterMm: number;
+  xPlane?: XPlane;
 }
 export interface Screen {
   kind: 'screen';

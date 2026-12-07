@@ -2,6 +2,12 @@ import { entryPlanePoint, fromLocal, lensAbcd, lensThickness, toLocal, traceLens
 import { slmAbcd, slmHitHeight, traceSlm } from './slm';
 import type { Abcd, GlassLookup, Optic, Ray } from './types';
 
+/** Whether the element focuses: an ideal lens with an infinite focal length (no power in this plane) does not. */
+export function hasPower(o: Optic): boolean {
+  if (o.kind === 'ideal') return Number.isFinite(o.focalLengthMm);
+  return o.kind === 'lens' || o.kind === 'slm';
+}
+
 /** Axial [start, end] of an element, ignoring tilt. */
 export function opticExtent(o: Optic): [number, number] {
   return o.kind === 'lens' ? [o.z, o.z + lensThickness(o.prescription)] : [o.z, o.z];

@@ -1,5 +1,5 @@
 import { cadd, cdiv, cmul, type Complex } from './complex';
-import { localHitHeight, opticAbcd, opticExtent } from './optic';
+import { hasPower, localHitHeight, opticAbcd, opticExtent } from './optic';
 import { launchRays, sortedByAxialStart, traceRayCollecting } from './trace';
 import type {
   GaussianSegment,
@@ -45,8 +45,6 @@ function clearApertureMm(o: Optic): number {
       return Infinity;
   }
 }
-
-const hasPower = (o: Optic) => o.kind === 'lens' || o.kind === 'ideal' || o.kind === 'slm';
 
 export function traceGaussian(
   source: GaussianSource,

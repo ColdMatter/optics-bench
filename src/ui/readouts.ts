@@ -1,6 +1,6 @@
 import { focusPerWavelength, focusShiftCurve, screenMagnifications, screenStats, type FocusResult, type Magnification } from '../engine/focus';
 import { radiusAt } from '../engine/gaussian';
-import { opticExtent } from '../engine/optic';
+import { hasPower, opticExtent } from '../engine/optic';
 import type { GaussianTrace, Id, Optic, Screen, Setup, SetupTrace, Source, TraceWarning } from '../engine/types';
 import { wavelengthColour } from './colours';
 import { formatFull, h, numberControl, type Control } from './controls';
@@ -148,8 +148,6 @@ export function gaussianRows(beams: GaussianTrace[], labels: Record<Id, string>)
   }
   return { rows, notes };
 }
-
-const hasPower = (o: Optic) => o.kind === 'lens' || o.kind === 'ideal' || o.kind === 'slm';
 
 /** Off axis: the source is raised or angled, or a decentred or tilted optic lies in its path. */
 export function isOffAxis(setup: Setup, source: Source): boolean {

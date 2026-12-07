@@ -26930,6 +26930,11 @@
 		];
 	}
 	// src/engine/optic.ts
+	/** Whether the element focuses: an ideal lens with an infinite focal length (no power in this plane) does not. */
+	function hasPower(o) {
+		if (o.kind === "ideal") return Number.isFinite(o.focalLengthMm);
+		return o.kind === "lens" || o.kind === "slm";
+	}
 	/** Axial [start, end] of an element, ignoring tilt. */
 	function opticExtent(o) {
 		return o.kind === "lens" ? [o.z, o.z + lensThickness(o.prescription)] : [o.z, o.z];
@@ -27244,7 +27249,6 @@
 			case "screen": return Infinity;
 		}
 	}
-	const hasPower = (o) => o.kind === "lens" || o.kind === "ideal" || o.kind === "slm";
 	function traceGaussian(source, optics, wavelengthNm, glasses, endZ) {
 		const lambdaEff = effectiveWavelengthMm(wavelengthNm, source.m2);
 		const rayleigh = Math.PI * source.waistRadiusMm ** 2 / lambdaEff;
