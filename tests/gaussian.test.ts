@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { makeGlassLookup } from '../src/engine/glass';
-import { radiusAt, traceGaussian, traceGaussians } from '../src/engine/gaussian';
+import { ellipticityAt, radiusAt, roundAt, traceGaussian, traceGaussians } from '../src/engine/gaussian';
+import { projectToPlane } from '../src/engine/planes';
 import { launchRays, traceRay } from '../src/engine/trace';
 import type { GaussianSource, IdealLens, Setup } from '../src/engine/types';
 
@@ -135,4 +136,43 @@ test('a flat plate (a cylinder seen in its flat plane) records no waist', () => 
   };
   const t = traceGaussian(source({ wavelengthsNm: [780] }), [plate, ideal({ z: 100 })], 780, glasses, 300);
   expect(t.waists.map((w) => w.afterOpticId)).toEqual([null, 'i']);
+});
+
+describe('two planes: round and elliptical', () => {
+  const elliptical = (optics: Setup['optics']) => {
+    const setup: Setup = {
+      version: 1,
+      sources: [source({ wavelengthsNm: [780], xPlane: { waistRadiusMm: 0.5 } })],
+      optics,
+      glasses: {},
+    };
+    const [y, x] = (['y', 'x'] as const).map((plane) => {
+      const s = projectToPlane(setup, plane);
+      return traceGaussian(s.sources[0] as GaussianSource, s.optics, 780, glasses, 400);
+    });
+    return { y: y!, x: x! };
+  };
+
+  test('roundAt crosses where brute force does', () => {
+    const { y, x } = elliptical([ideal({ z: 100, focalLengthMm: Infinity, xPlane: { focalLengthMm: 50 } })]);
+    const roots = roundAt(y, x);
+    const crossings: number[] = [];
+    const diff = (z: number) => radiusAt(x, z)! - radiusAt(y, z)!;
+    for (let z = 0; z + 1e-4 <= 400; z += 1e-4) if (Math.sign(diff(z)) !== Math.sign(diff(z + 1e-4))) crossings.push(z);
+    expect(roots.length).toBeGreaterThan(0);
+    expect(roots).toHaveLength(crossings.length);
+    roots.forEach((r, i) => expect(Math.abs(r - crossings[i]!)).toBeLessThan(1e-4 + 1e-6));
+    for (const r of roots) expect(Math.abs(diff(r))).toBeLessThan(1e-9);
+  });
+
+  test('roundAt is [] for a beam that is never round', () => {
+    const { y, x } = elliptical([]);
+    expect(roundAt(y, x)).toEqual([]);
+  });
+
+  test('ellipticityAt is w_min/w_max, and null before the source', () => {
+    const { y, x } = elliptical([]);
+    expect(ellipticityAt(y, x, 0)).toBeCloseTo(0.5, 12);
+    expect(ellipticityAt(y, x, -1)).toBeNull();
+  });
 });

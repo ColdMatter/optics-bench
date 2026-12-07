@@ -130,3 +130,59 @@ export function traceGaussians(setup: Setup, endZ: number): GaussianTrace[] {
       : [],
   );
 }
+
+// Within a segment, w²(z) = (λ_eff/(π b))·((z + c)² + b²), with b = Im q and c = Re q₀ − z₀.
+function widthSquaredCoefficients(trace: GaussianTrace, s: GaussianTrace['segments'][number]): [number, number, number] {
+  const k = effectiveWavelengthMm(trace.wavelengthNm, trace.m2) / (Math.PI * s.qStart.im);
+  const c = s.qStart.re - s.zStart;
+  return [k, 2 * k * c, k * (c * c + s.qStart.im * s.qStart.im)];
+}
+
+/**
+ * Ascending z where the beam is round (w_x = w_y), inside the stretches both traces cover. A stretch
+ * where the two are equal throughout (a symmetric one) gives its start once.
+ */
+export function roundAt(y: GaussianTrace, x: GaussianTrace): number[] {
+  const roots: number[] = [];
+  const add = (z: number) => {
+    if (!roots.length || Math.abs(z - roots[roots.length - 1]!) > 1e-9) roots.push(z);
+  };
+  for (const sy of y.segments) {
+    for (const sx of x.segments) {
+      const lo = Math.max(sy.zStart, sx.zStart);
+      const hi = Math.min(sy.zEnd, sx.zEnd);
+      if (!(lo <= hi)) continue;
+      const cy = widthSquaredCoefficients(y, sy);
+      const cx = widthSquaredCoefficients(x, sx);
+      const [a, b, c] = [cx[0] - cy[0], cx[1] - cy[1], cx[2] - cy[2]];
+      // Scale of the terms over this stretch, to judge "equal throughout" and "not quadratic" relatively.
+      const zScale = Math.max(Math.abs(lo), Math.abs(hi), 1);
+      const size = Math.max(...cy.map((v, i) => Math.abs(v) * zScale ** (2 - i)));
+      const tol = 1e-12 * size;
+      const inside = (z: number) => z >= lo - 1e-9 && z <= hi + 1e-9;
+      if (Math.abs(a) * zScale ** 2 <= tol && Math.abs(b) * zScale <= tol) {
+        if (Math.abs(c) <= tol) add(lo);
+        continue;
+      }
+      let found: number[];
+      if (Math.abs(a) * zScale ** 2 <= tol) found = [-c / b];
+      else {
+        const disc = b * b - 4 * a * c;
+        if (disc < 0) continue;
+        // The stable pair: no cancellation between b and √disc.
+        const q = -0.5 * (b + Math.sign(b || 1) * Math.sqrt(disc));
+        found = q === 0 ? [0] : [q / a, c / q];
+      }
+      for (const z of found.sort((p, r) => p - r)) if (inside(z)) add(Math.min(Math.max(z, lo), hi));
+    }
+  }
+  return roots.sort((p, r) => p - r);
+}
+
+/** w_min/w_max at z, or null where either plane's beam doesn't reach. */
+export function ellipticityAt(y: GaussianTrace, x: GaussianTrace, z: number): number | null {
+  const wy = radiusAt(y, z);
+  const wx = radiusAt(x, z);
+  if (wy === null || wx === null) return null;
+  return Math.min(wx, wy) / Math.max(wx, wy);
+}
