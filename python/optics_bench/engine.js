@@ -27797,6 +27797,8 @@
 		decentreMm: "decentreXMm",
 		phase: "phaseX"
 	};
+	/** Whether a prescription differs between the planes: cylindrical, or with a rectangular aperture. */
+	const prescriptionHasTwoPlanes = (p) => p.cylindrical === true || p.surfaces.some((t) => t.semiDiameterXMm !== void 0);
 	/** Whether the setup uses anything a version 1 or 2 file can't hold. */
 	function needsTwoPlanes(setup) {
 		return [...setup.sources, ...setup.optics].some((e) => {
@@ -27804,7 +27806,7 @@
 			if (bag.xPlane && Object.keys(bag.xPlane).length) return true;
 			if (bag.focalLengthMm === Infinity || bag.diameterMm === Infinity) return true;
 			if (e.kind !== "lens") return false;
-			return e.rotationDeg !== void 0 || e.prescription.cylindrical === true || e.prescription.surfaces.some((t) => t.semiDiameterXMm !== void 0);
+			return e.rotationDeg !== void 0 || prescriptionHasTwoPlanes(e.prescription);
 		});
 	}
 	const fileNumber = (v) => v === Infinity ? null : v;

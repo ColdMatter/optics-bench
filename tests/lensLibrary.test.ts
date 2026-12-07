@@ -20,6 +20,12 @@ describe('local catalogue version', () => {
     expect(parseLensFile(serialiseLensFile(both)).lenses.map((l) => l.prescription)).toEqual([prescription(false), prescription(true)]);
   });
 
+  test('a rectangular spherical lens is version 2, so an older build cannot drop its x width', () => {
+    const p = prescription(false);
+    const rectangular = { ...p, surfaces: p.surfaces.map((s) => ({ ...s, semiDiameterXMm: 6 })) };
+    expect(JSON.parse(serialiseLensFile(withLens(emptyLensFile(), { prescription: rectangular, substitutions: {} }))).version).toBe(2);
+  });
+
   test('version 3 is from a newer app', () => {
     expect(() => parseLensFile(JSON.stringify({ version: 3, lenses: [] }))).toThrow('made by a newer version of the app');
   });

@@ -35,6 +35,10 @@ type Obj = Record<string, unknown>;
 /** x-plane positions and the SLM phase, by in-memory key, as the file names them. */
 const X_FILE_KEYS = { y: 'x', angleDeg: 'angleXDeg', decentreMm: 'decentreXMm', phase: 'phaseX' } as const;
 
+/** Whether a prescription differs between the planes: cylindrical, or with a rectangular aperture. */
+export const prescriptionHasTwoPlanes = (p: LensPrescription): boolean =>
+  p.cylindrical === true || p.surfaces.some((t) => t.semiDiameterXMm !== undefined);
+
 /** Whether the setup uses anything a version 1 or 2 file can't hold. */
 export function needsTwoPlanes(setup: Setup): boolean {
   return [...setup.sources, ...setup.optics].some((e) => {
@@ -42,7 +46,7 @@ export function needsTwoPlanes(setup: Setup): boolean {
     if (bag.xPlane && Object.keys(bag.xPlane).length) return true;
     if (bag.focalLengthMm === Infinity || bag.diameterMm === Infinity) return true;
     if (e.kind !== 'lens') return false;
-    return e.rotationDeg !== undefined || e.prescription.cylindrical === true || e.prescription.surfaces.some((t) => t.semiDiameterXMm !== undefined);
+    return e.rotationDeg !== undefined || prescriptionHasTwoPlanes(e.prescription);
   });
 }
 

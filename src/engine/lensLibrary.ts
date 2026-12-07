@@ -1,4 +1,4 @@
-import { readPrescription, SetupFormatError } from './io';
+import { prescriptionHasTwoPlanes, readPrescription, SetupFormatError } from './io';
 import type { LensPrescription } from './types';
 
 /** What an unknown glass was replaced with when its lens was imported. */
@@ -12,7 +12,7 @@ export interface LocalLensEntry {
 
 /**
  * A local lens catalogue file (`my-lenses.json`). In memory always 1; `serialiseLensFile` writes 2 when it
- * holds a cylindrical lens, so older builds refuse the file rather than read the lens as spherical.
+ * holds a cylindrical or rectangular lens, so older builds refuse the file rather than read the lens as round.
  */
 export interface LocalLensFile {
   version: 1;
@@ -70,7 +70,7 @@ export function parseLensFile(text: string): LocalLensFile {
 }
 
 export function serialiseLensFile(file: LocalLensFile): string {
-  const version = file.lenses.some((l) => l.prescription.cylindrical) ? 2 : 1;
+  const version = file.lenses.some((l) => prescriptionHasTwoPlanes(l.prescription)) ? 2 : 1;
   return JSON.stringify({ ...file, version }, null, 2) + '\n';
 }
 
