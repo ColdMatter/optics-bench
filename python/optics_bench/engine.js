@@ -27599,6 +27599,12 @@
 		return out;
 	}
 	// src/engine/planes.ts
+	/** Fields that are positions or directions: never linked, and 0 in x unless set. */
+	const POSITION_KEYS = [
+		"y",
+		"angleDeg",
+		"decentreMm"
+	];
 	/** Sizes and powers: linked (x = y) unless set in `xPlane`. */
 	const LINKABLE_KEYS = [
 		"coneHalfAngleDeg",
@@ -27610,6 +27616,121 @@
 		"apertureMm",
 		"diameterMm"
 	];
+	/** The terms of an SLM phase that are a lens in both planes: Fresnel terms and even polynomial orders. */
+	function symmetricPhase(terms) {
+		const out = [];
+		for (const term of terms) if (term.kind === "fresnel") out.push(term);
+		else if (term.kind === "polynomial") {
+			const even = term.coefficientsRad.map((a, i) => i % 2 === 1 ? a : 0);
+			if (even.some((a) => a !== 0)) out.push({
+				kind: "polynomial",
+				coefficientsRad: even
+			});
+		}
+		return out;
+	}
+	const prescriptionMemo = /* @__PURE__ */ new WeakMap();
+	/** The prescription as one plane sees it: half-widths along the local axis in that plane, flat if the lens is a cylinder seen side on. */
+	function planePrescription(p, useLocalX) {
+		const flat = p.cylindrical === true && useLocalX;
+		const rectangular = p.surfaces.some((s) => s.semiDiameterXMm !== void 0);
+		if (!flat && !p.cylindrical && !rectangular) return p;
+		const key = `${flat}|${useLocalX}`;
+		let byKey = prescriptionMemo.get(p);
+		if (!byKey) prescriptionMemo.set(p, byKey = /* @__PURE__ */ new Map());
+		let out = byKey.get(key);
+		if (!out) {
+			const { cylindrical: _, ...rest } = p;
+			out = {
+				...rest,
+				surfaces: p.surfaces.map(({ semiDiameterXMm, ...s }) => ({
+					...s,
+					semiDiameterMm: useLocalX ? semiDiameterXMm ?? s.semiDiameterMm : s.semiDiameterMm,
+					...flat ? {
+						curvature: 0,
+						conic: 0,
+						asphere: []
+					} : {}
+				}))
+			};
+			byKey.set(key, out);
+		}
+		return out;
+	}
+	function projectItem(item, plane) {
+		const bag = item;
+		const lens = item.kind === "lens" ? item : null;
+		if (plane === "y") {
+			const prescription = lens ? planePrescription(lens.prescription, lens.rotationDeg === 90) : void 0;
+			if (!("xPlane" in bag) && !(lens && ("rotationDeg" in lens || prescription !== lens.prescription))) return item;
+			const { xPlane: _x, rotationDeg: _r, ...rest } = bag;
+			return lens ? {
+				...rest,
+				prescription
+			} : rest;
+		}
+		const { xPlane, rotationDeg: _r, ...rest } = bag;
+		const out = { ...rest };
+		for (const key of POSITION_KEYS) if (key in out) out[key] = 0;
+		if ("tiltDeg" in out) out.tiltDeg = 0;
+		const { phase, ...x } = xPlane ?? {};
+		Object.assign(out, x);
+		if (item.kind === "slm") out.phase = phase ?? symmetricPhase(item.phase);
+		if (lens) out.prescription = planePrescription(lens.prescription, lens.rotationDeg !== 90);
+		return out;
+	}
+	function project(setup, plane) {
+		const sources = setup.sources.map((s) => projectItem(s, plane));
+		const optics = setup.optics.map((o) => projectItem(o, plane));
+		return sources.every((s, i) => s === setup.sources[i]) && optics.every((o, i) => o === setup.optics[i]) ? setup : {
+			...setup,
+			sources,
+			optics
+		};
+	}
+	function deepEqual(a, b) {
+		if (a === b) return true;
+		if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+		if (Array.isArray(a) !== Array.isArray(b)) return false;
+		const ka = Object.keys(a);
+		const kb = Object.keys(b);
+		if (ka.length !== kb.length) return false;
+		return ka.every((k) => k in b && deepEqual(a[k], b[k]));
+	}
+	function sameElement(a, b) {
+		const ba = a;
+		const bb = b;
+		const keys = /* @__PURE__ */ new Set([...Object.keys(ba), ...Object.keys(bb)]);
+		for (const k of keys) if (k === "prescription" ? ba[k] !== bb[k] : !deepEqual(ba[k], bb[k])) return false;
+		return true;
+	}
+	const projectionMemo = /* @__PURE__ */ new WeakMap();
+	function projections(setup) {
+		let found = projectionMemo.get(setup);
+		if (!found) {
+			const y = project(setup, "y");
+			const x = project(setup, "x");
+			const identical = x.sources.every((s, i) => sameElement(s, y.sources[i])) && x.optics.every((o, i) => sameElement(o, y.optics[i]));
+			found = {
+				y,
+				x: identical ? y : x,
+				identical
+			};
+			projectionMemo.set(setup, found);
+		}
+		return found;
+	}
+	/**
+	* An ordinary single-plane setup for one plane, with the same ids. The y projection of a setup with
+	* nothing per-plane is the setup itself; when the planes are identical, the x projection is the y one.
+	*/
+	function projectToPlane(setup, plane) {
+		return projections(setup)[plane];
+	}
+	/** Whether both planes project to the same setup, so tracing one serves for both. */
+	function planesIdentical(setup) {
+		return projections(setup).identical;
+	}
 	// src/engine/io.ts
 	var SetupFormatError = class extends Error {
 		constructor(message) {
@@ -28038,7 +28159,8 @@
 		radiusAt: .001,
 		waistRadius: .001,
 		waistPosition: .001,
-		collimated: .01
+		collimated: .01,
+		round: .001
 	};
 	const OVERLAP_TOLERANCE = .001;
 	const STOP_COST = 1e-12;
@@ -28112,20 +28234,49 @@
 			} : o)
 		};
 	}
+	const planesOf = (t) => t.kind === "round" ? [] : t.plane === "both" ? ["y", "x"] : [t.plane ?? "y"];
+	/** Each target's residuals in order (one per plane; 'both' gives y then x), with each one's tolerance. */
 	function evaluate(setup, targets) {
 		const glasses = lookupFor(setup.glasses);
 		const farthestZ = targets.reduce((m, t) => "z" in t ? Math.max(m, t.z) : m, -Infinity);
 		const endZ = Math.max(defaultEndZ(setup), farthestZ + Math.max(TAIL_FRACTION * Math.abs(farthestZ), MIN_TAIL_MM));
+		const identical = planesIdentical(setup);
 		const traces = /* @__PURE__ */ new Map();
-		const traceFor = (t) => {
-			const key = `${t.sourceId}@${t.wavelengthNm}`;
+		const traceFor = (t, plane) => {
+			const projected = projectToPlane(setup, identical ? "y" : plane);
+			const key = `${identical ? "y" : plane}:${t.sourceId}@${t.wavelengthNm}`;
 			if (!traces.has(key)) {
-				const source = setup.sources.find((s) => s.id === t.sourceId && s.kind === "gaussian");
-				traces.set(key, source && source.wavelengthsNm.includes(t.wavelengthNm) ? traceGaussian(source, setup.optics, t.wavelengthNm, glasses, endZ) : null);
+				const source = projected.sources.find((s) => s.id === t.sourceId && s.kind === "gaussian");
+				traces.set(key, source && source.wavelengthsNm.includes(t.wavelengthNm) ? traceGaussian(source, projected.optics, t.wavelengthNm, glasses, endZ) : null);
 			}
 			return traces.get(key);
 		};
-		return [...targets.map((t) => targetResidual(t, traceFor(t), setup)), ...overlapResiduals(setup.optics)];
+		const residuals = [];
+		const tolerances = [];
+		for (const t of targets) {
+			if (t.kind === "round") {
+				residuals.push(roundResidual(t.z, traceFor(t, "y"), traceFor(t, "x")));
+				tolerances.push(TOLERANCE.round);
+				continue;
+			}
+			for (const plane of planesOf(t)) {
+				residuals.push(targetResidual(t, traceFor(t, plane), projectToPlane(setup, plane)));
+				tolerances.push(TOLERANCE[t.kind]);
+			}
+		}
+		const overlaps = overlapResiduals(setup.optics);
+		return {
+			residuals: [...residuals, ...overlaps],
+			tolerances: [...tolerances, ...overlaps.map(() => OVERLAP_TOLERANCE)]
+		};
+	}
+	function roundResidual(z, y, x) {
+		if (!y || !x || y.centre.blockedBy !== null || x.centre.blockedBy !== null) return UNEVALUABLE_RESIDUAL;
+		const wy = radiusAt(y, z);
+		const wx = radiusAt(x, z);
+		if (wy === null || wx === null) return UNEVALUABLE_RESIDUAL;
+		const r = (wx - wy) / ((wx + wy) / 2);
+		return Number.isFinite(r) ? r : UNEVALUABLE_RESIDUAL;
 	}
 	const sumSquares = (xs) => xs.reduce((s, r) => s + r * r, 0);
 	/** Nelder–Mead with the standard coefficients; returns when `budget` evaluations are spent or the simplex collapses. */
@@ -28176,7 +28327,7 @@
 		const toZ = (u) => variables.map((v, i) => v.minZ + (v.maxZ - v.minZ) * (1 + Math.sin(u[i])) / 2);
 		const toU = (z, v) => v.maxZ === v.minZ ? 0 : Math.asin(Math.min(1, Math.max(-1, 2 * (z - v.minZ) / (v.maxZ - v.minZ) - 1)));
 		const build = (u) => withPositions(setup, ids, toZ(u));
-		const cost = (u) => sumSquares(evaluate(build(u), targets));
+		const cost = (u) => sumSquares(evaluate(build(u), targets).residuals);
 		const initial = variables.map((v) => toU(setup.optics.find((o) => o.id === v.opticId).z, v));
 		let best = {
 			u: initial,
@@ -28198,12 +28349,12 @@
 			}
 		}
 		const final = build(best.u);
-		const residuals = evaluate(final, targets);
+		const { residuals, tolerances } = evaluate(final, targets);
 		return {
 			setup: final,
 			cost: sumSquares(residuals),
 			residuals,
-			converged: residuals.every((r, i) => Math.abs(r) < (i < targets.length ? TOLERANCE[targets[i].kind] : OVERLAP_TOLERANCE))
+			converged: residuals.every((r, i) => Math.abs(r) < tolerances[i])
 		};
 	}
 	// src/pythonApi.ts

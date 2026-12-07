@@ -1,13 +1,18 @@
 import { radiusAt, traceGaussian } from './gaussian';
 import { opticExtent } from './optic';
+import { planesIdentical, projectToPlane } from './planes';
 import { defaultEndZ, lookupFor } from './trace';
-import type { GaussianSource, GaussianTrace, Id, Optic, Setup } from './types';
+import type { GaussianSource, GaussianTrace, Id, Optic, Plane, Setup } from './types';
 
+/** Which plane a target applies to; absent means y. 'both' gives a y residual, then an x one. */
+export type PlaneChoice = Plane | 'both';
 export type Target =
-  | { kind: 'radiusAt'; sourceId: Id; wavelengthNm: number; z: number; radiusMm: number }
-  | { kind: 'waistRadius'; sourceId: Id; wavelengthNm: number; radiusMm: number }
-  | { kind: 'waistPosition'; sourceId: Id; wavelengthNm: number; z: number }
-  | { kind: 'collimated'; sourceId: Id; wavelengthNm: number };
+  | { kind: 'radiusAt'; sourceId: Id; wavelengthNm: number; z: number; radiusMm: number; plane?: PlaneChoice }
+  | { kind: 'waistRadius'; sourceId: Id; wavelengthNm: number; radiusMm: number; plane?: PlaneChoice }
+  | { kind: 'waistPosition'; sourceId: Id; wavelengthNm: number; z: number; plane?: PlaneChoice }
+  | { kind: 'collimated'; sourceId: Id; wavelengthNm: number; plane?: PlaneChoice }
+  /** The beam is round at z: residual (w_x − w_y)/mean. */
+  | { kind: 'round'; sourceId: Id; wavelengthNm: number; z: number };
 export interface Variable {
   opticId: Id;
   minZ: number;
@@ -28,6 +33,7 @@ export const TOLERANCE: Record<Target['kind'], number> = {
   waistRadius: 1e-3, // relative
   waistPosition: 1e-3, // mm
   collimated: 0.01, // waist within 1 % of a Rayleigh range of the last powered optic
+  round: 1e-3, // relative
 };
 const OVERLAP_TOLERANCE = 1e-3;
 const STOP_COST = 1e-12;
@@ -83,7 +89,7 @@ export function collimationError(trace: GaussianTrace, setup: Setup): number {
   return d / Math.hypot(d, rayleighMm);
 }
 
-function targetResidual(target: Target, trace: GaussianTrace | null, setup: Setup): number {
+function targetResidual(target: Exclude<Target, { kind: 'round' }>, trace: GaussianTrace | null, setup: Setup): number {
   if (!trace || trace.centre.blockedBy !== null) return UNEVALUABLE_RESIDUAL;
   const finite = (r: number) => (Number.isFinite(r) ? r : UNEVALUABLE_RESIDUAL);
   const last = trace.waists[trace.waists.length - 1]!;
@@ -106,28 +112,57 @@ function withPositions(setup: Setup, ids: Id[], zs: number[]): Setup {
   return { ...setup, optics: setup.optics.map((o) => (zById.has(o.id) ? { ...o, z: zById.get(o.id)! } : o)) };
 }
 
-function evaluate(setup: Setup, targets: Target[]): number[] {
+const planesOf = (t: Target): Plane[] =>
+  t.kind === 'round' ? [] : t.plane === 'both' ? ['y', 'x'] : [t.plane ?? 'y'];
+
+/** Each target's residuals in order (one per plane; 'both' gives y then x), with each one's tolerance. */
+function evaluate(setup: Setup, targets: Target[]): { residuals: number[]; tolerances: number[] } {
   const glasses = lookupFor(setup.glasses);
   const farthestZ = targets.reduce((m, t) => ('z' in t ? Math.max(m, t.z) : m), -Infinity);
   const endZ = Math.max(
     defaultEndZ(setup),
     farthestZ + Math.max(TAIL_FRACTION * Math.abs(farthestZ), MIN_TAIL_MM),
   );
+  const identical = planesIdentical(setup);
   const traces = new Map<string, GaussianTrace | null>();
-  const traceFor = (t: Target): GaussianTrace | null => {
-    const key = `${t.sourceId}@${t.wavelengthNm}`;
+  const traceFor = (t: Target, plane: Plane): GaussianTrace | null => {
+    const projected = projectToPlane(setup, identical ? 'y' : plane);
+    const key = `${identical ? 'y' : plane}:${t.sourceId}@${t.wavelengthNm}`;
     if (!traces.has(key)) {
-      const source = setup.sources.find((s): s is GaussianSource => s.id === t.sourceId && s.kind === 'gaussian');
+      const source = projected.sources.find((s): s is GaussianSource => s.id === t.sourceId && s.kind === 'gaussian');
       traces.set(
         key,
         source && source.wavelengthsNm.includes(t.wavelengthNm)
-          ? traceGaussian(source, setup.optics, t.wavelengthNm, glasses, endZ)
+          ? traceGaussian(source, projected.optics, t.wavelengthNm, glasses, endZ)
           : null,
       );
     }
     return traces.get(key)!;
   };
-  return [...targets.map((t) => targetResidual(t, traceFor(t), setup)), ...overlapResiduals(setup.optics)];
+  const residuals: number[] = [];
+  const tolerances: number[] = [];
+  for (const t of targets) {
+    if (t.kind === 'round') {
+      residuals.push(roundResidual(t.z, traceFor(t, 'y'), traceFor(t, 'x')));
+      tolerances.push(TOLERANCE.round);
+      continue;
+    }
+    for (const plane of planesOf(t)) {
+      residuals.push(targetResidual(t, traceFor(t, plane), projectToPlane(setup, plane)));
+      tolerances.push(TOLERANCE[t.kind]);
+    }
+  }
+  const overlaps = overlapResiduals(setup.optics);
+  return { residuals: [...residuals, ...overlaps], tolerances: [...tolerances, ...overlaps.map(() => OVERLAP_TOLERANCE)] };
+}
+
+function roundResidual(z: number, y: GaussianTrace | null, x: GaussianTrace | null): number {
+  if (!y || !x || y.centre.blockedBy !== null || x.centre.blockedBy !== null) return UNEVALUABLE_RESIDUAL;
+  const wy = radiusAt(y, z);
+  const wx = radiusAt(x, z);
+  if (wy === null || wx === null) return UNEVALUABLE_RESIDUAL;
+  const r = (wx - wy) / ((wx + wy) / 2);
+  return Number.isFinite(r) ? r : UNEVALUABLE_RESIDUAL;
 }
 
 const sumSquares = (xs: number[]) => xs.reduce((s, r) => s + r * r, 0);
@@ -188,7 +223,7 @@ export function solve(setup: Setup, targets: Target[], variables: Variable[]): S
   const toU = (z: number, v: Variable) =>
     v.maxZ === v.minZ ? 0 : Math.asin(Math.min(1, Math.max(-1, (2 * (z - v.minZ)) / (v.maxZ - v.minZ) - 1)));
   const build = (u: number[]) => withPositions(setup, ids, toZ(u));
-  const cost = (u: number[]) => sumSquares(evaluate(build(u), targets));
+  const cost = (u: number[]) => sumSquares(evaluate(build(u), targets).residuals);
 
   const initial = variables.map((v) => toU(setup.optics.find((o) => o.id === v.opticId)!.z, v));
   let best: Vertex = { u: initial, cost: cost(initial) };
@@ -210,10 +245,8 @@ export function solve(setup: Setup, targets: Target[], variables: Variable[]): S
   }
 
   const final = build(best.u);
-  const residuals = evaluate(final, targets);
+  const { residuals, tolerances } = evaluate(final, targets);
   const finalCost = sumSquares(residuals);
-  const converged = residuals.every(
-    (r, i) => Math.abs(r) < (i < targets.length ? TOLERANCE[targets[i]!.kind] : OVERLAP_TOLERANCE),
-  );
+  const converged = residuals.every((r, i) => Math.abs(r) < tolerances[i]!);
   return { setup: final, cost: finalCost, residuals, converged };
 }
