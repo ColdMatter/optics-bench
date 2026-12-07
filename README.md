@@ -52,11 +52,12 @@ Use the [hosted copy](https://coldmatter.github.io/optics-bench/), which is rebu
 | Drag an element | Move it along z (hold Shift as well to snap to whole mm) |
 | Alt + drag an element | Move its y / decentre, in the plane you grab it in |
 | Click | Select (empty space clears the selection) |
+| Ctrl + Alt + click an element (⌘ + ⌥ on a Mac) | Add it to the selection, or take it out. Works in the elements table too. Then dragging any selected element then moves them all by the same amount, keeping their spacings (Alt + drag moves their y / decentre; screens stay on axis), and Delete removes them all. The properties panel shows the last one added. A plain click on one of them selects just it |
 | Shift + click another element | Add a dimension arrow from the selected element to it, labelled with the distance in z between their `z` values (vertex to vertex for lenses). Arrows are saved with the setup and follow the elements as they move |
 | Click an arrow or its label, then Delete | Remove that arrow (deleting an element also removes its arrows) |
 | Double-click empty space, or **Fit** | Fit everything in view |
 | Hover | Shows z, y and w(z) of each Gaussian beam at the cursor (w_y and w_x once the planes differ) |
-| Delete | Remove the selected element or arrow |
+| Delete | Remove the selected elements or arrow |
 | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y | Undo / redo (⌘ on a Mac) |
 
 **View** in the toolbar picks how the bench shows the two planes. A setup models the vertical (y) and horizontal (x) planes; until something differs between them (an elliptical beam, a cylindrical lens, a slit, anything decentred in x), both look the same.

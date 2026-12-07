@@ -14,7 +14,7 @@ import {
   removeMeasurement,
   updateElement,
 } from '../elements';
-import type { AppState, Store } from '../store';
+import { selectedIds, type AppState, type Store } from '../store';
 import { apertureJawsPx, collimatedBarPx, lensPolygons, measurementMarks, planeEnds } from './draw';
 import type { Strip } from './layout';
 import { pan, pxPerMmY, pxPerMmZ, toScreen, toWorld, zoomAbout, type View } from './view';
@@ -192,6 +192,10 @@ interface Drag {
   startPx: number;
   startPy: number;
   start: Source | Optic;
+  /** Every element the drag moves, as it was when the drag began; `start` is one of them. */
+  group: (Source | Optic)[];
+  /** A plain click on one element of a group: select just it on release, unless the pointer moves first. */
+  narrowOnClick: boolean;
   key: string;
   /** Shift-click from this selected element: measure to `id` on release, unless the pointer moves first. */
   measureFrom: Id | null;
@@ -219,6 +223,11 @@ export function moved(item: Source | Optic, axis: 'z' | 'y', value: number, star
   }
   if (item.kind === 'screen') return item;
   return withPlaneValue(item, isSource(item) ? 'y' : 'decentreMm', plane, value);
+}
+
+/** Ctrl+Alt (⌘⌥ on a Mac) with a click: add an element to the selection, or take it out. */
+export function isGroupClick(e: { ctrlKey: boolean; metaKey: boolean; altKey: boolean }): boolean {
+  return (e.ctrlKey || e.metaKey) && e.altKey;
 }
 
 /** An element's transverse position in one plane, or null for a screen. */
@@ -279,12 +288,40 @@ export function attachBenchInteraction(canvas: HTMLCanvasElement, store: Store, 
     const id = picked?.id ?? null;
     canvas.setPointerCapture?.(e.pointerId);
     const where = { plane, topPx: strip.topPx, mirrorAxisPx };
+    if (id && isGroupClick(e)) {
+      // Ctrl+Alt-click (⌘⌥ on a Mac) adds an element to the selection or takes it out. It never drags,
+      // so it can't be mistaken for Alt-drag; a plain drag of any selected element then moves the group.
+      store.toggleSelect(id);
+      gesture = null;
+      e.preventDefault();
+      return;
+    }
     if (id) {
-      const measureFrom = e.shiftKey && !e.altKey && selectedId !== id && findElement(setup, selectedId) ? selectedId : null;
-      if (!measureFrom) store.select(id);
+      // Grabbing any member of a group drags the whole group (Shift then snaps it, rather than measuring).
+      const inGroup = selectedIds(store.get()).length > 1 && selectedIds(store.get()).includes(id);
+      const measureFrom =
+        !inGroup && e.shiftKey && !e.altKey && selectedId !== id && findElement(setup, selectedId) ? selectedId : null;
+      if (!measureFrom && !inGroup) store.select(id);
       const start = findElement(setup, id)!;
+      const group = measureFrom
+        ? [start]
+        : selectedIds(store.get())
+            .map((g) => findElement(setup, g))
+            .filter((g): g is Source | Optic => !!g);
       const axis = e.altKey ? 'y' : 'z';
-      gesture = { kind: 'element', id, axis, startPx: px, startPy: py, start, key: `drag:${id}:${++gestureCount}`, measureFrom, ...where };
+      gesture = {
+        kind: 'element',
+        id,
+        axis,
+        startPx: px,
+        startPy: py,
+        start,
+        group,
+        narrowOnClick: inGroup && !measureFrom,
+        key: `drag:${id}:${++gestureCount}`,
+        measureFrom,
+        ...where,
+      };
       canvas.style.cursor = axis === 'y' && heightOf(start, plane) === null ? 'not-allowed' : 'grabbing';
     } else {
       // A pan works in the strip's own pixels, unreflected: the whole view moves with the pointer.
@@ -320,21 +357,33 @@ export function attachBenchInteraction(canvas: HTMLCanvasElement, store: Store, 
         drag.measureFrom = null;
         store.select(drag.id);
       }
+      if (drag.narrowOnClick && Math.hypot(px - drag.startPx, py - drag.startPy) <= CLICK_SLOP_PX) return;
+      drag.narrowOnClick = false;
+      // The grabbed element follows the pointer (snapped or rounded); the rest of the group moves by the same step.
+      const positionOf = (item: Source | Optic) => (drag.axis === 'z' ? item.z : heightOf(item, drag.plane));
+      const startValue = positionOf(drag.start);
+      if (startValue === null) return;
       let value: number;
       if (drag.axis === 'z') {
-        const raw = drag.start.z + (px - drag.startPx) / pxPerMmZ(view);
+        const raw = startValue + (px - drag.startPx) / pxPerMmZ(view);
         value = e.shiftKey ? Math.round(raw) : roundToPixel(raw, 1 / pxPerMmZ(view));
-        if (!Number.isFinite(value) || value === current.z) return;
       } else {
-        const startY = heightOf(drag.start, drag.plane);
-        if (startY === null) return;
-        const raw = startY - (py - drag.startPy) / pxPerMmY(view);
-        value = roundToPixel(raw, 1 / pxPerMmY(view));
-        if (!Number.isFinite(value) || value === heightOf(current, drag.plane)) return;
+        value = roundToPixel(startValue - (py - drag.startPy) / pxPerMmY(view), 1 / pxPerMmY(view));
       }
+      if (!Number.isFinite(value) || value === positionOf(current)) return;
+      // The grabbed element follows the pointer; the rest of the group moves by the same step,
+      // keeping their spacings. toFixed(9) strips floating-point noise, not their own offsets.
+      const delta = value - startValue;
+      const label = drag.group.length > 1 ? `Move ${drag.group.length} elements` : `Move ${current.label || kindNames[current.kind]}`;
       store.apply(
-        (s) => updateElement(s, drag.id, (item) => moved(item, drag.axis, value, drag.start, drag.plane)),
-        `Move ${current.label || kindNames[current.kind]}`,
+        (s) =>
+          drag.group.reduce((acc, start) => {
+            const from = positionOf(start);
+            if (from === null) return acc; // a screen has no height to move
+            const to = start.id === drag.id ? value : Number((from + delta).toFixed(9));
+            return updateElement(acc, start.id, (item) => moved(item, drag.axis, to, start, drag.plane));
+          }, s),
+        label,
         { coalesce: drag.key },
       );
       reportHover(px, pyCanvas, drag.id);
@@ -349,7 +398,8 @@ export function attachBenchInteraction(canvas: HTMLCanvasElement, store: Store, 
   const end = (e: PointerEvent) => {
     if (!gesture) return;
     const [px, pyCanvas] = local(e);
-    if (gesture.kind === 'pan' && !gesture.moved && e.type === 'pointerup') store.select(null);
+    if (gesture.kind === 'pan' && !gesture.moved && e.type === 'pointerup' && !isGroupClick(e)) store.select(null);
+    if (gesture.kind === 'element' && gesture.narrowOnClick && e.type === 'pointerup') store.select(gesture.id);
     if (gesture.kind === 'element' && gesture.measureFrom && e.type === 'pointerup') {
       const [from, to] = [gesture.measureFrom, gesture.id];
       store.apply(
@@ -404,9 +454,12 @@ export function attachBenchInteraction(canvas: HTMLCanvasElement, store: Store, 
       store.apply((s) => removeMeasurement(s, measurement.id), `Remove measurement ${measurementName(setup, measurement)}`);
       return;
     }
-    const item = findElement(setup, selectedId);
-    if (!item) return;
+    const items = selectedIds(store.get())
+      .map((id) => findElement(setup, id))
+      .filter((item): item is Source | Optic => !!item);
+    if (items.length === 0) return;
     e.preventDefault();
-    store.apply((s) => removeElement(s, item.id), `Remove ${item.label || kindNames[item.kind]}`);
+    const label = items.length > 1 ? `Remove ${items.length} elements` : `Remove ${items[0]!.label || kindNames[items[0]!.kind]}`;
+    store.apply((s) => items.reduce((acc, item) => removeElement(acc, item.id), s), label);
   });
 }

@@ -4,11 +4,12 @@ import { sortedByAxialStart } from '../engine/trace';
 import { isTunable, lensPowerDpt, tuningWavelengthNm } from '../engine/tuning';
 import type { Id, Optic, Plane, Setup, Source } from '../engine/types';
 import type { ViewMode } from './bench/layout';
+import { isGroupClick } from './bench/interact';
 import { formatFull, formatShort, h, numberControl, textControl, type Control } from './controls';
 import { isSource, kindNames, removeElement, updateElement } from './elements';
 import type { ExportTables } from './export';
 import { fieldsFor, NONE_MESSAGES, planeLabel } from './properties';
-import type { AppState, Store } from './store';
+import { selectedIds, type AppState, type Store } from './store';
 
 type Item = Source | Optic;
 
@@ -231,8 +232,22 @@ export function createElementsTable(container: HTMLElement, store: Store, viewMo
       planeCell(row, isSource(item) ? 'y' : 'decentreMm'),
       h('td', { class: 'col-remove' }, remove),
     );
-    tr.addEventListener('click', () => store.select(row.item.id));
-    tr.addEventListener('focusin', () => store.select(row.item.id));
+    // Ctrl+Alt-click (⌘⌥) adds the row to the selection or takes it out (mousedown, so no input takes focus).
+    let toggled = false;
+    tr.addEventListener('mousedown', (e) => {
+      toggled = e.button === 0 && isGroupClick(e);
+      if (!toggled) return;
+      e.preventDefault();
+      store.toggleSelect(row.item.id);
+    });
+    tr.addEventListener('click', () => {
+      if (toggled) toggled = false;
+      else store.select(row.item.id);
+    });
+    // Tabbing or clicking into a row of a group keeps the group; the click that follows narrows it.
+    tr.addEventListener('focusin', () => {
+      if (!selectedIds(store.get()).includes(row.item.id)) store.select(row.item.id);
+    });
     return row;
   }
 
@@ -240,6 +255,7 @@ export function createElementsTable(container: HTMLElement, store: Store, viewMo
     render(state, warnings) {
       const { setup, selectedId } = state;
       positionHeading.textContent = POSITION_HEADING[viewMode()];
+      const selected = new Set(selectedIds(state));
       glasses = setup.glasses;
       const ordered: Item[] = [...setup.sources, ...sortedByAxialStart(setup.optics)];
       const seen = new Set<Id>();
@@ -264,8 +280,8 @@ export function createElementsTable(container: HTMLElement, store: Store, viewMo
         row.marker.hidden = messages.length === 0;
         row.marker.title = messages.join('\n');
         row.marker.setAttribute('aria-label', messages.join('; '));
-        row.tr.classList.toggle('selected', item.id === selectedId);
-        row.tr.setAttribute('aria-selected', String(item.id === selectedId));
+        row.tr.classList.toggle('selected', selected.has(item.id));
+        row.tr.setAttribute('aria-selected', String(selected.has(item.id)));
       }
       for (const [id, row] of rows) {
         if (!seen.has(id)) {

@@ -112,6 +112,36 @@ await step('dragging the first achromat moves it, and Ctrl+Z puts it back', asyn
   assert.equal(await zOf('L3'), startZ);
 });
 
+await step('Ctrl+Alt-click selects two elements; dragging one moves both, and one Ctrl+Z puts both back', async () => {
+  const selectedRows = () => page.$$eval('table.elements tbody tr.selected', (rows) => rows.map((tr) => tr.querySelector('input')?.value));
+  const at = (z) => toPx(z, 0).map((v, i) => v + (i === 0 ? box.x : box.y));
+  const [l1, l2] = [await zOf('L1'), await zOf('L2')];
+  await page.mouse.click(...at(l1));
+  await page.keyboard.down('Control');
+  await page.keyboard.down('Alt');
+  await page.mouse.click(...at(l2));
+  await page.keyboard.up('Alt');
+  await page.keyboard.up('Control');
+  await page.waitForTimeout(100);
+  assert.deepEqual((await selectedRows()).sort(), ['L1', 'L2']);
+  const [px, py] = at(l2);
+  await page.mouse.move(px, py);
+  await page.mouse.down();
+  for (let dx = 10; dx <= 60; dx += 10) await page.mouse.move(px + dx, py);
+  await page.mouse.up();
+  await page.waitForTimeout(100);
+  const [m1, m2] = [await zOf('L1'), await zOf('L2')];
+  assert.ok(m2 > l2, `L2 z went from ${l2} to ${m2}`);
+  assert.ok(Math.abs(m1 - l1 - (m2 - l2)) < 1e-6, `L1 moved ${m1 - l1}, L2 moved ${m2 - l2}`);
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(100);
+  assert.deepEqual([await zOf('L1'), await zOf('L2')], [l1, l2]);
+  // A plain click on one of the group selects just it.
+  await page.mouse.click(...at(l1));
+  await page.waitForTimeout(100);
+  assert.deepEqual(await selectedRows(), ['L1']);
+});
+
 await step('Shift-click measures between two elements; the arrow follows a drag and Delete removes it', async () => {
   const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('optics-sim/setup/v1')));
   const gapOf = (label) =>

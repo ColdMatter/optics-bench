@@ -110,11 +110,11 @@ function drawPicture(ctx: CanvasRenderingContext2D, pixelRatio: number, p: Bench
   const opts = { showRays: p.showRays, showGaussian: p.showGaussian, hoverZ: null, hoverId: null, lightTheme: true, pixelRatio };
   for (const strip of p.strips) {
     if (strip.kind === 'split') {
-      const unselected = (half: SplitHalf) => ({ ...half, state: { ...half.state, selectedId: null } });
+      const unselected = (half: SplitHalf) => ({ ...half, state: { ...half.state, selectedId: null, selection: [] } });
       drawSplitBench(ctx, strip.view, unselected(strip.y), unselected(strip.x), { ...opts, showRays: false });
       continue;
     }
-    drawBench(ctx, strip.view, { ...strip.state, selectedId: null }, strip.trace, strip.gaussians, {
+    drawBench(ctx, strip.view, { ...strip.state, selectedId: null, selection: [] }, strip.trace, strip.gaussians, {
       ...opts,
       plane: strip.plane,
       otherGaussians: strip.otherGaussians,

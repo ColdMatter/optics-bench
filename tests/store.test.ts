@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { createStore, loadAutosave, readAutosave } from '../src/ui/store';
+import { createStore, loadAutosave, readAutosave, selectedIds } from '../src/ui/store';
 import type { Setup } from '../src/engine/types';
 
 const initial: Setup = {
@@ -102,7 +102,72 @@ describe('history', () => {
     expect(store.get().selectedId).toBeNull();
   });
 
-    test('subscribers hear changes until they unsubscribe', () => {
+  describe('multiple selection', () => {
+    const three: Setup = {
+      ...initial,
+      sources: [{ kind: 'point', id: 'p', label: 'P', z: 0, y: 0, wavelengthsNm: [780], coneHalfAngleDeg: 5, rayCount: 3 }],
+      optics: [
+        { kind: 'ideal', id: 'l', label: 'L', z: 50, decentreMm: 0, tiltDeg: 0, focalLengthMm: 50, apertureMm: 25 },
+        { kind: 'screen', id: 'sc', label: 'Screen', z: 100 },
+      ],
+      measurements: [{ id: 'm', a: 'p', b: 'sc' }],
+    };
+
+    test('toggling adds elements as the primary and takes them out again', () => {
+      const store = createStore(three, null);
+      store.select('l');
+      store.toggleSelect('sc');
+      expect(selectedIds(store.get())).toEqual(['l', 'sc']);
+      expect(store.get().selectedId).toBe('sc');
+      store.toggleSelect('sc');
+      expect(selectedIds(store.get())).toEqual(['l']);
+      expect(store.get().selectedId).toBe('l');
+      store.toggleSelect('l');
+      expect(selectedIds(store.get())).toEqual([]);
+      expect(store.get().selectedId).toBeNull();
+    });
+
+    test('taking out a non-primary element keeps the primary', () => {
+      const store = createStore(three, null);
+      store.select('p');
+      store.toggleSelect('l');
+      store.toggleSelect('p');
+      expect(store.get().selectedId).toBe('l');
+      store.toggleSelect('sc');
+      store.toggleSelect('l');
+      expect(store.get().selectedId).toBe('sc');
+    });
+
+    test('select replaces the group with one element', () => {
+      const store = createStore(three, null);
+      store.select('p');
+      store.toggleSelect('l');
+      store.select('l');
+      expect(selectedIds(store.get())).toEqual(['l']);
+      store.select(null);
+      expect(selectedIds(store.get())).toEqual([]);
+    });
+
+    test('a measurement is never part of a group', () => {
+      const store = createStore(three, null);
+      store.select('m');
+      store.toggleSelect('l');
+      expect(selectedIds(store.get())).toEqual(['l']);
+      store.toggleSelect('m');
+      expect(selectedIds(store.get())).toEqual(['m']);
+    });
+
+    test('removed elements leave the group, and the primary moves on', () => {
+      const store = createStore(three, null);
+      store.select('p');
+      store.toggleSelect('sc');
+      store.apply((s) => ({ ...s, optics: s.optics.filter((o) => o.id !== 'sc'), measurements: [] }), 'remove');
+      expect(selectedIds(store.get())).toEqual(['p']);
+      expect(store.get().selectedId).toBe('p');
+    });
+  });
+
+  test('subscribers hear changes until they unsubscribe', () => {
     const store = createStore(initial, null);
     let calls = 0;
     const unsubscribe = store.subscribe(() => calls++);

@@ -7,7 +7,7 @@ import type { CatalogueLens, GaussianTrace, Id, Measurement, Optic, Plane, Setup
 import { formatShort } from '../controls';
 import { findElement } from '../elements';
 import { isInfrared, wavelengthColour } from '../colours';
-import type { AppState } from '../store';
+import { selectedIds, type AppState } from '../store';
 import { opticHalfAperture, pxPerMmY, pxPerMmZ, toScreen, type View } from './view';
 
 type Pt = [number, number];
@@ -817,6 +817,7 @@ export function drawBench(
   ctx.clip();
 
   const { setup, selectedId } = state;
+  const selected = new Set(selectedIds(state));
   const warned = warnedIds(trace);
   const strokeFor = (id: Id) => (warned.has(id) ? theme.warn : theme.stroke);
   const items: (Source | Optic)[] = [...setup.optics, ...setup.sources];
@@ -824,7 +825,7 @@ export function drawBench(
   drawAxis(ctx, view, theme);
   if (opts.hoverZ !== null) drawHoverLine(ctx, view, opts.hoverZ, theme);
   for (const item of items) {
-    if (item.id === selectedId) halo(ctx, view, item, theme.accent, 0.3);
+    if (selected.has(item.id)) halo(ctx, view, item, theme.accent, item.id === selectedId ? 0.3 : 0.22);
     else if (item.id === opts.hoverId) halo(ctx, view, item, theme.accent, 0.14);
   }
   if (opts.showGaussian) {
@@ -838,7 +839,7 @@ export function drawBench(
   if (opts.showRays) drawRays(ctx, view, trace);
   for (const s of setup.sources) drawSource(ctx, view, s, theme.text);
   drawMeasurements(ctx, measurementMarks(view, setup), theme, selectedId);
-  for (const item of items) drawLabel(ctx, view, item, theme, item.id === selectedId);
+  for (const item of items) drawLabel(ctx, view, item, theme, selected.has(item.id));
   if (topPx === 0) drawLegend(ctx, view, setup, theme);
   drawScaleBars(ctx, view, theme, opts.plane ?? 'y');
   if (topPx > 0) {
@@ -873,6 +874,7 @@ export function drawSplitBench(ctx: CanvasRenderingContext2D, view: View, y: Spl
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   const axisPx = toScreen(view, 0, 0)[1];
   const { selectedId } = y.state;
+  const selected = new Set(selectedIds(y.state));
 
   drawAxis(ctx, view, theme);
   if (opts.hoverZ !== null) drawHoverLine(ctx, view, opts.hoverZ, theme);
@@ -887,7 +889,7 @@ export function drawSplitBench(ctx: CanvasRenderingContext2D, view: View, y: Spl
     const { setup } = half.state;
     const warned = warnedIds(half.trace);
     for (const item of [...setup.optics, ...setup.sources]) {
-      if (item.id === selectedId) halo(ctx, view, item, theme.accent, 0.3);
+      if (selected.has(item.id)) halo(ctx, view, item, theme.accent, item.id === selectedId ? 0.3 : 0.22);
       else if (item.id === opts.hoverId) halo(ctx, view, item, theme.accent, 0.14);
     }
     if (opts.showGaussian) for (const g of half.gaussians) drawGaussian(ctx, view, g);
@@ -900,7 +902,7 @@ export function drawSplitBench(ctx: CanvasRenderingContext2D, view: View, y: Spl
 
   const setup = y.state.setup;
   drawMeasurements(ctx, measurementMarks(view, setup), theme, selectedId);
-  for (const item of [...setup.optics, ...setup.sources]) drawLabel(ctx, view, item, theme, item.id === selectedId);
+  for (const item of [...setup.optics, ...setup.sources]) drawLabel(ctx, view, item, theme, selected.has(item.id));
   ctx.font = FONT;
   // At the right-hand end, clear of the sources, which usually sit on the axis at the left.
   ctx.textAlign = 'right';

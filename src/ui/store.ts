@@ -5,6 +5,16 @@ export interface AppState {
   setup: Setup;
   /** A source, an optic or a measurement arrow. */
   selectedId: Id | null;
+  /**
+   * Every selected source and optic, the primary `selectedId` included, so several can be moved
+   * or removed together. Absent means just `selectedId`. A measurement is only ever selected alone.
+   */
+  selection?: readonly Id[];
+}
+
+/** The ids of everything selected: the group, or the one selected element or measurement. */
+export function selectedIds(state: AppState): readonly Id[] {
+  return state.selection ?? (state.selectedId === null ? [] : [state.selectedId]);
 }
 
 export interface Store {
@@ -12,6 +22,8 @@ export interface Store {
   /** `coalesce`: consecutive updates with the same key form one undo step; `select` breaks a run. */
   apply(update: (s: Setup) => Setup, label: string, opts?: { coalesce?: string }): void;
   select(id: Id | null): void;
+  /** Adds a source or optic to the selection (as the primary), or takes it out if it is already in. */
+  toggleSelect(id: Id): void;
   undo(): void;
   redo(): void;
   canUndo(): boolean;
@@ -100,8 +112,10 @@ export function createStore(initial: Setup, storageIn: Storage | null = browserS
     for (const fn of [...listeners]) fn(state);
   };
   const setSetup = (setup: Setup) => {
-    const selectedId = state.selectedId !== null && hasElement(setup, state.selectedId) ? state.selectedId : null;
-    state = { setup, selectedId };
+    const selection = selectedIds(state).filter((id) => hasElement(setup, id));
+    const selectedId =
+      state.selectedId !== null && selection.includes(state.selectedId) ? state.selectedId : (selection[selection.length - 1] ?? null);
+    state = { setup, selectedId, selection };
     autosave(storage, setup);
     emit();
   };
@@ -128,8 +142,26 @@ export function createStore(initial: Setup, storageIn: Storage | null = browserS
     },
     select(id) {
       coalescing = null;
-      if (id === state.selectedId) return;
-      state = { ...state, selectedId: id };
+      if (id === state.selectedId && selectedIds(state).length <= 1) return;
+      state = { ...state, selectedId: id, selection: id === null ? [] : [id] };
+      emit();
+    },
+    toggleSelect(id) {
+      coalescing = null;
+      const isMeasurement = (m: Id) => !!state.setup.measurements?.some((x) => x.id === m);
+      if (isMeasurement(id)) {
+        state = { ...state, selectedId: id, selection: [id] };
+        emit();
+        return;
+      }
+      const current = selectedIds(state).filter((s) => !isMeasurement(s));
+      if (current.includes(id)) {
+        const selection = current.filter((s) => s !== id);
+        const selectedId = state.selectedId !== id && state.selectedId !== null ? state.selectedId : (selection[selection.length - 1] ?? null);
+        state = { ...state, selectedId, selection };
+      } else {
+        state = { ...state, selectedId: id, selection: [...current, id] };
+      }
       emit();
     },
     undo: () => travel(past, future),
