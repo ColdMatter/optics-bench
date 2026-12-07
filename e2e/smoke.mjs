@@ -1,6 +1,6 @@
 // Smoke test of the built single-file app: node e2e/smoke.mjs (after npm run build).
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -65,8 +65,9 @@ const canvas = page.locator('canvas.bench-canvas');
 await canvas.waitFor();
 await page.waitForTimeout(200);
 
-await step('bench is drawn', async () => {
-  const drawn = await canvas.evaluate((c) => {
+/** How many of the bench's pixels differ from its top-left one: a blank bench has none. */
+const drawnPixels = () =>
+  canvas.evaluate((c) => {
     const { data } = c.getContext('2d').getImageData(0, 0, c.width, c.height);
     let differing = 0;
     for (let i = 0; i < data.length; i += 4) {
@@ -74,6 +75,9 @@ await step('bench is drawn', async () => {
     }
     return differing;
   });
+
+await step('bench is drawn', async () => {
+  const drawn = await drawnPixels();
   assert.ok(drawn > 1000, `only ${drawn} pixels differ from the background`);
 });
 
@@ -190,6 +194,26 @@ await step('the Examples menu opens a bundled example', async () => {
   await page.waitForTimeout(100);
   const labels = (await tableRows()).map((row) => row.split(' | ')[1]);
   assert.deepEqual(labels, ['Object', 'L1', 'L2', 'Image']);
+});
+
+await step('the two-plane example draws in every View, and saves as version 3', async () => {
+  await page.getByRole('button', { name: 'Examples' }).click();
+  await page.getByRole('menuitem', { name: '17. Elliptical beam made round by cylindrical lenses' }).click();
+  await page.waitForTimeout(100);
+  const rays = page.getByRole('button', { name: 'Rays', exact: true });
+  for (const name of ['Top · x', 'Stacked', 'Split', 'Side · y']) {
+    const button = page.getByRole('button', { name, exact: true });
+    await button.click();
+    await page.waitForTimeout(100);
+    assert.equal(await button.getAttribute('aria-pressed'), 'true', `${name} should be the View`);
+    const drawn = await drawnPixels();
+    assert.ok(drawn > 1000, `${name}: only ${drawn} pixels differ from the background`);
+    assert.equal(await rays.isDisabled(), name === 'Split', `Rays should be disabled in Split only (${name})`);
+    assert.deepEqual(errors, [], `${name}: console errors`);
+  }
+  await page.getByRole('button', { name: 'Save…' }).click();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save', exact: true }).click()]);
+  assert.equal(JSON.parse(readFileSync(await download.path(), 'utf8')).version, 3);
 });
 
 await step('no console errors', async () => {

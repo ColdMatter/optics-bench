@@ -212,7 +212,9 @@ describe('two planes (version 3)', () => {
   });
 
   test('reads v1 and v2 files with nothing per-plane', () => {
-    for (const [name, text] of Object.entries(exampleFiles)) {
+    const older = Object.entries(exampleFiles).filter(([, text]) => JSON.parse(text).version < 3);
+    expect(older.length).toBeGreaterThan(0);
+    for (const [name, text] of older) {
       const s = parseSetup(text);
       expect([...s.sources, ...s.optics].some((e) => 'xPlane' in e), name).toBe(false);
     }

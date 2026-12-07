@@ -21,6 +21,7 @@ const titles: Record<string, string> = {
   '14-overlap-warning.json': 'Overlapping elements',
   '15-solver-collimate.json': 'Solver: collimate a beam',
   '16-glass-extrapolated.json': 'Glass index extrapolated',
+  '17-elliptical-beam-cylindrical-pair.json': 'Elliptical beam made round by cylindrical lenses',
 };
 
 export interface Example {
