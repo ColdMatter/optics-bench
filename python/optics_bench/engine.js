@@ -27382,9 +27382,13 @@
 			if (Math.abs(a) * zScale ** 2 <= tol) found = [-c / b];
 			else {
 				const disc = b * b - 4 * a * c;
-				if (disc < 0) continue;
-				const q = -.5 * (b + Math.sign(b || 1) * Math.sqrt(disc));
-				found = q === 0 ? [0] : [q / a, c / q];
+				const discTol = 1e-12 * Math.max(b * b, Math.abs(4 * a * c), ...[cy, cx].map(([p0, p1, p2]) => Math.max(p1 * p1, Math.abs(4 * p0 * p2))));
+				if (disc < -discTol) continue;
+				if (disc <= discTol) found = [-b / (2 * a)];
+				else {
+					const q = -.5 * (b + Math.sign(b || 1) * Math.sqrt(disc));
+					found = q === 0 ? [0] : [q / a, c / q];
+				}
 			}
 			for (const z of found.sort((p, r) => p - r)) if (inside(z)) add(Math.min(Math.max(z, lo), hi));
 		}

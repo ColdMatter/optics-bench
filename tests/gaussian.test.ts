@@ -165,6 +165,29 @@ describe('two planes: round and elliptical', () => {
     for (const r of roots) expect(Math.abs(diff(r))).toBeLessThan(1e-9);
   });
 
+  test('roundAt finds a beam that is round only at its waist (a tangent root)', () => {
+    let missed = 0;
+    for (const waistZ of [0, 37, 123, 777]) {
+      for (const w0 of [0.1, 0.35, 0.8, 1.5]) {
+        for (const m2x of [1.2, 1.5, 2.1, 3.3]) {
+          const setup: Setup = {
+            version: 1,
+            sources: [source({ wavelengthsNm: [780], waistRadiusMm: w0, waistZ, z: -10, xPlane: { m2: m2x } })],
+            optics: [],
+            glasses: {},
+          };
+          const [y, x] = (['y', 'x'] as const).map((plane) => {
+            const s = projectToPlane(setup, plane);
+            return traceGaussian(s.sources[0] as GaussianSource, s.optics, 780, glasses, 1000);
+          });
+          const roots = roundAt(y!, x!);
+          if (roots.length !== 1 || Math.abs(roots[0]! - waistZ) > 1e-6) missed++;
+        }
+      }
+    }
+    expect(missed).toBe(0);
+  });
+
   test('roundAt is [] for a beam that is never round', () => {
     const { y, x } = elliptical([]);
     expect(roundAt(y, x)).toEqual([]);

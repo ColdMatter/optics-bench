@@ -168,10 +168,17 @@ export function roundAt(y: GaussianTrace, x: GaussianTrace): number[] {
       if (Math.abs(a) * zScale ** 2 <= tol) found = [-c / b];
       else {
         const disc = b * b - 4 * a * c;
-        if (disc < 0) continue;
-        // The stable pair: no cancellation between b and √disc.
-        const q = -0.5 * (b + Math.sign(b || 1) * Math.sqrt(disc));
-        found = q === 0 ? [0] : [q / a, c / q];
+        // A beam that is round only where the widths touch (at a shared waist, say) has a double root;
+        // rounding leaves its discriminant a hair either side of zero.
+        // The difference's coefficients carry the rounding of each plane's own, so judge zero against those.
+        const discTol = 1e-12 * Math.max(b * b, Math.abs(4 * a * c), ...[cy, cx].map(([p0, p1, p2]) => Math.max(p1 * p1, Math.abs(4 * p0 * p2))));
+        if (disc < -discTol) continue;
+        if (disc <= discTol) found = [-b / (2 * a)];
+        else {
+          // The stable pair: no cancellation between b and √disc.
+          const q = -0.5 * (b + Math.sign(b || 1) * Math.sqrt(disc));
+          found = q === 0 ? [0] : [q / a, c / q];
+        }
       }
       for (const z of found.sort((p, r) => p - r)) if (inside(z)) add(Math.min(Math.max(z, lo), hi));
     }
