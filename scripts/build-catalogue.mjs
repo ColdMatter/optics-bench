@@ -42,7 +42,11 @@ async function catalogueBytes() {
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}. If the link has moved, download the zip from ${CATALOGUE_PAGE} and pass its path.`);
     }
-    mkdirSync(cacheDir, { recursive: true });
+    writeFileSync(
+  join(root, 'tests', 'fixtures', 'thorlabs-cylindrical-efl.json'),
+  `{\n${cylindricalEfl.map(([part, efl]) => `  ${JSON.stringify(part)}: ${efl}`).join(',\n')}\n}\n`,
+);
+mkdirSync(cacheDir, { recursive: true });
     writeFileSync(cachedZip, Buffer.from(await response.arrayBuffer()));
   }
   if (!existsSync(cachedZip)) throw new Error(`no cached catalogue at ${cachedZip}; run without --offline first`);
@@ -75,8 +79,10 @@ const skip = (part, reason, group) => {
 // whose file lists that catalogue means the crystal, which glasses.json lacks.
 const INFRARED_CLASHES = { BAF2: 'barium fluoride crystal (BAF2 in glasses.json is the CDGM glass)' };
 
+// Thorlabs' EFL per cylindrical part, which tests/catalogue.test.ts compares against our paraxial focal length.
+const cylindricalEfl = [];
 const records = readZmf(buf);
-for (const { part, data } of records) {
+for (const { part, efl, data } of records) {
   if (bundled.has(part)) {
     alreadyBundled++;
     continue;
@@ -102,10 +108,15 @@ for (const { part, data } of records) {
     continue;
   }
   lenses.push({ ...lens, partNumber: part, sourceRef: `https://www.thorlabs.com/item/${encodeURIComponent(part)}` });
+  if (lens.cylindrical) cylindricalEfl.push([part, efl]);
 }
 
 // One lens per line keeps diffs between catalogue versions readable.
 writeFileSync(outPath, `[\n${lenses.map((l) => JSON.stringify(l)).join(',\n')}\n]\n`);
+writeFileSync(
+  join(root, 'tests', 'fixtures', 'thorlabs-cylindrical-efl.json'),
+  `{\n${cylindricalEfl.map(([part, efl]) => `  ${JSON.stringify(part)}: ${efl}`).join(',\n')}\n}\n`,
+);
 mkdirSync(cacheDir, { recursive: true });
 writeFileSync(skippedPath, skipped.join('\n') + '\n');
 

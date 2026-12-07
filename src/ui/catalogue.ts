@@ -15,6 +15,8 @@ export interface CatalogueEntry {
   prescription: LensPrescription;
   focalLengthMm: number;
   diameterMm: number;
+  /** Full widths [x, y] of a rectangular part, in the lens's own axes. */
+  widthsMm?: [number, number];
   type: string;
   /** Set for a lens from the local catalogue file. */
   local?: LocalLensEntry;
@@ -52,6 +54,11 @@ function lensType(p: LensPrescription, focalLengthMm: number): string {
   const elements = p.surfaces.filter((s) => s.glassAfter !== null).length;
   const airSpaced = p.surfaces.slice(0, -1).some((s) => s.glassAfter === null);
   if (airSpaced) return `Air-spaced ${elements}-element lens`;
+  if (p.cylindrical) {
+    if (elements === 2) return 'Cylindrical achromat';
+    if (p.surfaces.some((s) => s.conic !== 0 || s.asphere.some((a) => a !== 0))) return 'Acylindrical lens';
+    return focalLengthMm < 0 ? 'Plano-concave cylindrical' : 'Plano-convex cylindrical';
+  }
   if (elements === 2) return /^AC/.test(p.partNumber) ? 'Achromatic doublet' : 'Cemented doublet';
   if (elements > 2) return `Cemented ${elements}-element lens`;
   const positive = !(focalLengthMm < 0);
@@ -69,6 +76,14 @@ function entryFor(prescription: LensPrescription, glasses: GlassLookup = bundled
     prescription,
     focalLengthMm,
     diameterMm: 2 * Math.max(...prescription.surfaces.map((s) => s.semiDiameterMm)),
+    ...(prescription.surfaces.some((s) => s.semiDiameterXMm !== undefined)
+      ? {
+          widthsMm: [
+            2 * Math.max(...prescription.surfaces.map((s) => s.semiDiameterXMm ?? s.semiDiameterMm)),
+            2 * Math.max(...prescription.surfaces.map((s) => s.semiDiameterMm)),
+          ] as [number, number],
+        }
+      : {}),
     type: lensType(prescription, focalLengthMm),
   };
 }
@@ -349,7 +364,7 @@ export function openCatalogue(store: Store): void {
           { class: entry === chosen ? 'selected' : '', 'aria-selected': String(entry === chosen) },
           h('td', {}, entry.prescription.partNumber, entry.local ? h('span', { class: 'cat-tag', title: 'From your local catalogue file' }, 'Local') : null),
           h('td', { class: 'num' }, Number.isFinite(entry.focalLengthMm) ? entry.focalLengthMm.toFixed(1) : '—'),
-          h('td', { class: 'num' }, formatShort(entry.diameterMm)),
+          h('td', { class: 'num' }, entry.widthsMm ? entry.widthsMm.map(formatShort).join(' × ') : formatShort(entry.diameterMm)),
           h('td', { class: 'muted' }, entry.type),
           removeCell,
         );
