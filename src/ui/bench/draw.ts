@@ -808,7 +808,16 @@ export function drawBench(
   for (const s of setup.sources) drawSource(ctx, view, s, theme.text);
   drawMeasurements(ctx, measurementMarks(view, setup), theme, selectedId);
   for (const item of items) drawLabel(ctx, view, item, theme, item.id === selectedId);
-  drawLegend(ctx, view, setup, theme);
+  if (topPx === 0) drawLegend(ctx, view, setup, theme);
   drawScaleBars(ctx, view, theme, opts.plane ?? 'y');
+  if (topPx > 0) {
+    // The line between this strip and the one above.
+    ctx.beginPath();
+    ctx.moveTo(0, 0.5);
+    ctx.lineTo(view.widthPx, 0.5);
+    ctx.strokeStyle = theme.border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
   ctx.restore();
 }

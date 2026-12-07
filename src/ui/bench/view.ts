@@ -1,6 +1,6 @@
 import { radiusAt } from '../../engine/gaussian';
 import { opticExtent } from '../../engine/optic';
-import type { GaussianTrace, Optic, Setup, SetupTrace } from '../../engine/types';
+import type { GaussianTrace, Optic, Plane, Setup, SetupTrace } from '../../engine/types';
 
 /** The visible world rectangle (mm) and the canvas size it maps onto (CSS pixels); y and z scale independently. */
 export interface View {
@@ -140,4 +140,24 @@ export function fitAll(setup: Setup, trace: SetupTrace, widthPx: number, heightP
   const zMin = zLo - padLeft * mmPerPxZ;
   const yMax = yHi + padTop * mmPerPxY;
   return { zMin, zMax: zMin + width * mmPerPxZ, yMin: yMax - height * mmPerPxY, yMax, widthPx: width, heightPx: height };
+}
+
+/** What `fitAllPlanes` fits: each plane's projected setup, rays and beams. */
+export interface PlaneDrawing {
+  setup: Setup;
+  trace: SetupTrace;
+  gaussians: GaussianTrace[];
+}
+
+/** A view per plane, each fitting its own plane across, both spanning the z range that holds either. */
+export function fitAllPlanes(results: { planes: Record<Plane, PlaneDrawing> }, widthPx: number, heightPx: number): Record<Plane, View> {
+  const fit = (plane: Plane) => {
+    const r = results.planes[plane];
+    return fitAll(r.setup, r.trace, widthPx, heightPx, r.gaussians);
+  };
+  const y = fit('y');
+  const x = results.planes.x === results.planes.y ? y : fit('x');
+  const zMin = Math.min(y.zMin, x.zMin);
+  const zMax = Math.max(y.zMax, x.zMax);
+  return { y: { ...y, zMin, zMax }, x: { ...x, zMin, zMax } };
 }

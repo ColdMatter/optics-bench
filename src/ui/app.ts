@@ -5,12 +5,12 @@ import { traceSetup } from '../engine/trace';
 import type { GaussianTrace, Plane, Setup, SetupTrace } from '../engine/types';
 import { drawBench } from './bench/draw';
 import { attachBenchInteraction, hoverLines, type BenchHover } from './bench/interact';
-import { readViewMode, saveViewMode, stripsFor, type Strip, type ViewMode } from './bench/layout';
-import { fitAll, type View } from './bench/view';
+import { readViewMode, saveViewMode, stripAt, stripsFor, withView, type Strip, type ViewMode } from './bench/layout';
+import { fitAll, fitAllPlanes, type View } from './bench/view';
 import { h, isTyping, pickFile } from './controls';
 import { examples } from './examples';
 import { insertElement, kindNames, newOptic, newSource, warningsByElement, type OpticKind, type SourceKind } from './elements';
-import { benchPng, benchSvg, copyText, toCsv, toMarkdown, type ExportTables } from './export';
+import { benchPng, benchSvg, copyText, toCsv, toMarkdown, type BenchPicture, type ExportTables } from './export';
 import { createPropertiesPanel } from './properties';
 import { readoutsExport } from './readouts';
 import type { AppState, Store } from './store';
@@ -311,12 +311,21 @@ export function createApp(root: HTMLElement, store: Store): App {
 
   // Exports are named after the setup file.
   const exportName = (suffix: string, kind: FileKind) => `${fileName.replace(/\.json$/i, '')}${suffix}${kind.ext}`;
-  const picture = () => {
-    const strip = strips()[0]!;
-    const plane: Plane = strip.plane === 'x' ? 'x' : 'y';
-    const r = results().planes[plane];
-    const otherGaussians = results().identical ? [] : results().planes[plane === 'y' ? 'x' : 'y'].gaussians;
-    return { view: strip.view, state: { ...store.get(), setup: r.setup }, trace: r.trace, gaussians: r.gaussians, ...toggles, plane, otherGaussians };
+  const picture = (): BenchPicture => {
+    const r = results();
+    const all = strips();
+    const last = all[all.length - 1]!;
+    return {
+      strips: all.map((strip) => {
+        const plane = stripPlane(strip);
+        const shown = r.planes[plane];
+        const otherGaussians = r.identical ? [] : r.planes[plane === 'y' ? 'x' : 'y'].gaussians;
+        return { view: strip.view, topPx: strip.topPx, state: { ...store.get(), setup: shown.setup }, trace: shown.trace, gaussians: shown.gaussians, plane, otherGaussians };
+      }),
+      widthPx: last.view.widthPx,
+      heightPx: last.topPx + last.view.heightPx,
+      ...toggles,
+    };
   };
   const elementsTables = (): ExportTables => {
     const { setup } = store.get();
@@ -374,6 +383,7 @@ export function createApp(root: HTMLElement, store: Store): App {
       viewMode = mode;
       saveViewMode(mode);
       hover = null;
+      fitView();
       requestFrame();
     });
     return [mode, b] as const;
@@ -398,11 +408,19 @@ export function createApp(root: HTMLElement, store: Store): App {
     h('span', { class: 'spacer' }),
     fitButton,
     h('span', { class: 'sep' }),
-    h('span', { class: 'toolbar-label' }, 'Show'),
-    h('div', { class: 'segmented', role: 'group', 'aria-label': 'Show' }, raysToggle, gaussianToggle),
+    h(
+      'div',
+      { class: 'toolbar-group' },
+      h('span', { class: 'toolbar-label' }, 'Show'),
+      h('div', { class: 'segmented', role: 'group', 'aria-label': 'Show' }, raysToggle, gaussianToggle),
+    ),
     h('span', { class: 'sep' }),
-    h('span', { class: 'toolbar-label' }, 'View'),
-    h('div', { class: 'segmented', role: 'group', 'aria-label': 'View' }, ...viewButtons.map(([, b]) => b)),
+    h(
+      'div',
+      { class: 'toolbar-group' },
+      h('span', { class: 'toolbar-label' }, 'View'),
+      h('div', { class: 'segmented', role: 'group', 'aria-label': 'View' }, ...viewButtons.map(([, b]) => b)),
+    ),
   );
 
   // Panels
@@ -465,25 +483,27 @@ export function createApp(root: HTMLElement, store: Store): App {
     const r = results().planes[plane];
     return fitAll(r.setup, r.trace, width, height, r.gaussians);
   };
+  /** The height of one strip in the current layout. */
+  const stripHeight = (height: number) => (viewMode === 'stacked' ? Math.max(1, Math.floor(height / 2)) : height);
   function fitView() {
     const [width, height] = benchSize();
-    views.y = fitPlane('y', width, height);
-    views.x = fitPlane('x', width, height);
+    const fitted = fitAllPlanes(results(), Math.max(width, 1), stripHeight(Math.max(height, 1)));
+    views.y = fitted.y;
+    views.x = fitted.x;
     requestBenchDraw();
   }
   const planeView = (plane: Plane): View => {
     const [width, height] = benchSize();
     const v = views[plane];
-    if (!v || v.widthPx < 2 || v.heightPx < 2) views[plane] = fitPlane(plane, width, height);
+    if (!v || v.widthPx < 2 || v.heightPx < 2) views[plane] = fitPlane(plane, width, stripHeight(height));
     return views[plane]!;
   };
   const strips = (): Strip[] => {
     const [width, height] = benchSize();
     return stripsFor(viewMode, { y: planeView('y'), x: planeView('x') }, Math.max(width, 1), Math.max(height, 1));
   };
-  /** The plane a strip edits: split edits y until Task 10 routes its halves. */
+  /** The plane a strip shows: split shows y until Task 10 draws its halves. */
   const stripPlane = (strip: Strip): Plane => (strip.plane === 'x' ? 'x' : 'y');
-  const getView = (): View => strips()[0]!.view;
   /** Matches the canvas's pixel size to its CSS size and the device pixel ratio; true if it changed. */
   const syncCanvasSize = (): boolean => {
     const dpr = window.devicePixelRatio || 1;
@@ -500,7 +520,7 @@ export function createApp(root: HTMLElement, store: Store): App {
       return;
     }
     const r = results();
-    const plane = stripPlane(strips()[0]!);
+    const plane = hover.plane;
     const other = r.identical ? [] : r.planes[plane === 'y' ? 'x' : 'y'].gaussians;
     const lines = hoverLines({ ...store.get(), setup: r.planes[plane].setup }, r.planes[plane].gaussians, hover.z, hover.y, plane, other);
     benchTooltip.replaceChildren(...lines.map((line, i) => h('div', { class: i === 0 ? 'pos' : '' }, line)));
@@ -539,10 +559,14 @@ export function createApp(root: HTMLElement, store: Store): App {
   attachBenchInteraction(
     benchCanvas,
     store,
-    getView,
-    (v) => {
-      views[stripPlane(strips()[0]!)] = v;
-      requestBenchDraw();
+    {
+      stripAt: (py) => stripAt(strips(), py),
+      setView(plane, v) {
+        const next = withView({ y: planeView('y'), x: planeView('x') }, plane, v);
+        views.y = next.y;
+        views.x = next.x;
+        requestBenchDraw();
+      },
     },
     {
       onHover(next) {
@@ -550,7 +574,6 @@ export function createApp(root: HTMLElement, store: Store): App {
         requestBenchDraw();
       },
       onFit: fitView,
-      plane: () => stripPlane(strips()[0]!),
     },
   );
   const onResize = () => {

@@ -2,9 +2,9 @@ import { describe, expect, test } from 'vitest';
 import { hitTest, hoverLines, pick } from '../src/ui/bench/interact';
 import { measurementMarks } from '../src/ui/bench/draw';
 import { traceGaussians } from '../src/engine/gaussian';
-import { fitAll, pan, toScreen, toWorld, zoomAbout, type View } from '../src/ui/bench/view';
+import { fitAll, fitAllPlanes, pan, toScreen, toWorld, zoomAbout, type View } from '../src/ui/bench/view';
 import { catalogue } from '../src/ui/elements';
-import { readViewMode, saveViewMode, stripAt, stripsFor, VIEW_MODE_KEY } from '../src/ui/bench/layout';
+import { readViewMode, saveViewMode, stripAt, stripsFor, VIEW_MODE_KEY, withView } from '../src/ui/bench/layout';
 import { projectToPlane } from '../src/engine/planes';
 import { traceSetup } from '../src/engine/trace';
 import type { Setup } from '../src/engine/types';
@@ -254,5 +254,39 @@ describe('two planes', () => {
     const state = { setup: projectToPlane(s, 'x'), selectedId: null };
     const lines = hoverLines(state, traced('x'), 0, 0.5, 'x', traced('y'));
     expect(lines).toEqual(['z 0.00 mm   x 0.500 mm', 'S1 780 nm: w_y = 1.000 mm, w_x = 300 µm']);
+  });
+});
+
+describe('stacked layout', () => {
+  const elliptical: Setup = {
+    version: 1,
+    sources: [{ kind: 'gaussian', id: 'g', label: 'G', z: 0, y: 0, wavelengthsNm: [780], angleDeg: 0, waistRadiusMm: 1, waistZ: 0, m2: 1, xPlane: { waistRadiusMm: 0.1 } }],
+    optics: [{ kind: 'screen', id: 'scr', label: 'Scr', z: 200 }],
+    glasses: {},
+  };
+  const planes = Object.fromEntries(
+    (['y', 'x'] as const).map((plane) => {
+      const setup = projectToPlane(elliptical, plane);
+      const trace = traceSetup(setup);
+      return [plane, { setup, trace, gaussians: traceGaussians(setup, trace.endZ) }];
+    }),
+  ) as Parameters<typeof fitAllPlanes>[0]['planes'];
+
+  test('fitAllPlanes shares z and fits y and x separately', () => {
+    const views = fitAllPlanes({ planes }, 800, 200);
+    expect(views.x.zMin).toBe(views.y.zMin);
+    expect(views.x.zMax).toBe(views.y.zMax);
+    expect(views.x.yMax - views.x.yMin).toBeLessThan(views.y.yMax - views.y.yMin);
+    expect([views.x.widthPx, views.x.heightPx]).toEqual([800, 200]);
+  });
+
+  test('panning one strip pans both in z', () => {
+    const views = fitAllPlanes({ planes }, 800, 200);
+    const next = withView(views, 'x', pan(views.x, 40, 30));
+    expect(next.x.zMin).toBeCloseTo(views.x.zMin - 40 / (800 / (views.x.zMax - views.x.zMin)), 9);
+    expect(next.y.zMin).toBe(next.x.zMin);
+    expect(next.y.zMax).toBe(next.x.zMax);
+    expect(next.x.yMax).not.toBe(views.x.yMax);
+    expect([next.y.yMin, next.y.yMax]).toEqual([views.y.yMin, views.y.yMax]);
   });
 });

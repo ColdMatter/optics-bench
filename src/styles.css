@@ -184,15 +184,17 @@ a {
 
 .toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
   min-height: 42px;
-  padding: 0 2px;
+  padding: 4px 2px;
 }
 
 .app-title {
   font-weight: 600;
   margin-right: 10px;
+  white-space: nowrap;
 }
 
 .sep {
@@ -208,6 +210,13 @@ a {
 
 .toolbar-label {
   color: var(--muted);
+}
+
+/* A label and its buttons wrap as one. */
+.toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 button {

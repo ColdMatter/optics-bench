@@ -71,3 +71,9 @@ export function stripsFor(mode: ViewMode, views: Record<Plane, View>, widthPx: n
 export function stripAt(strips: Strip[], py: number): Strip {
   return strips.find((s) => py < s.topPx + s.view.heightPx) ?? strips[strips.length - 1]!;
 }
+
+/** The views after one plane's view changes: the other plane takes its z range and keeps its own across. */
+export function withView(views: Record<Plane, View>, plane: Plane, next: View): Record<Plane, View> {
+  const other: Plane = plane === 'y' ? 'x' : 'y';
+  return { [plane]: next, [other]: withZRange(views[other], next.zMin, next.zMax) } as Record<Plane, View>;
+}

@@ -16,6 +16,7 @@ import {
 } from '../elements';
 import type { AppState, Store } from '../store';
 import { apertureJawsPx, collimatedBarPx, lensPolygons, measurementMarks, planeEnds } from './draw';
+import type { Strip } from './layout';
 import { pan, pxPerMmY, pxPerMmZ, toScreen, toWorld, zoomAbout, type View } from './view';
 
 type Pt = [number, number];
@@ -117,18 +118,19 @@ export function pick(view: View, setup: Setup, px: number, py: number): { kind: 
 }
 
 export interface BenchHover {
+  /** Canvas pixels. */
   px: number;
   py: number;
   z: number;
+  /** The transverse position in `plane`. */
   y: number;
   id: Id | null;
+  plane: Plane;
 }
 
 export interface BenchHooks {
   onHover?(hover: BenchHover | null): void;
   onFit?(): void;
-  /** The plane shown, which picking and Alt + drag work in; y by default. */
-  plane?(): Plane;
 }
 
 const OFF_AXIS_NOTE = 'Tangential (meridional) rays only — sagittal focus not computed';
@@ -225,33 +227,45 @@ function heightOf(item: Source | Optic, plane: Plane = 'y'): number | null {
   return planeValue(item, isSource(item) ? 'y' : 'decentreMm', plane) as number;
 }
 
-export function attachBenchInteraction(
-  canvas: HTMLCanvasElement,
-  store: Store,
-  getView: () => View,
-  setView: (v: View) => void,
-  hooks: BenchHooks = {},
-): void {
-  let gesture: Drag | Pan | null = null;
-  let gestureCount = 0;
-  const plane = (): Plane => hooks.plane?.() ?? 'y';
-  // What the bench shows: the setup as the plane in view sees it (same ids, that plane's heights).
-  const shown = (): Setup => projectToPlane(store.get().setup, plane());
+/** How the bench canvas is divided, for routing pointer events. */
+export interface BenchLayout {
+  /** The strip under a canvas height (CSS pixels from the top). */
+  stripAt(py: number): Strip;
+  /** Replaces one plane's view; a change in z carries to the other plane too. */
+  setView(plane: Plane, view: View): void;
+}
 
+/** The plane a strip shows; a split strip is the subject of Task 10, until when it is y. */
+const planeOfStrip = (strip: Strip): Plane => (strip.plane === 'x' ? 'x' : 'y');
+
+export function attachBenchInteraction(canvas: HTMLCanvasElement, store: Store, layout: BenchLayout, hooks: BenchHooks = {}): void {
+  let gesture: ((Drag | Pan) & { plane: Plane; topPx: number }) | null = null;
+  let gestureCount = 0;
+
+  /** The strip under a canvas point, the point in that strip's own pixels, and the setup as its plane sees it. */
+  const at = (px: number, pyCanvas: number) => {
+    const strip = layout.stripAt(pyCanvas);
+    const plane = planeOfStrip(strip);
+    return { strip, plane, view: strip.view, py: pyCanvas - strip.topPx, shown: projectToPlane(store.get().setup, plane) };
+  };
   const local = (e: { clientX: number; clientY: number }): Pt => {
     const rect = canvas.getBoundingClientRect();
     return [e.clientX - rect.left, e.clientY - rect.top];
   };
-  const reportHover = (px: number, py: number, id: Id | null) => {
-    const [z, y] = toWorld(getView(), px, py);
-    hooks.onHover?.({ px, py, z, y, id });
+  /** The current view of the strip that starts at topPx. */
+  const stripView = (topPx: number): View => layout.stripAt(topPx).view;
+  const reportHover = (px: number, pyCanvas: number, id: Id | null) => {
+    const { view, py, plane } = at(px, pyCanvas);
+    const [z, y] = toWorld(view, px, py);
+    hooks.onHover?.({ px, py: pyCanvas, z, y, id, plane });
   };
 
   canvas.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
-    const [px, py] = local(e);
+    const [px, pyCanvas] = local(e);
+    const { view, py, plane, shown, strip } = at(px, pyCanvas);
     const { setup, selectedId } = store.get();
-    const picked = pick(getView(), shown(), px, py);
+    const picked = pick(view, shown, px, py);
     if (picked?.kind === 'measurement') {
       store.select(picked.id);
       e.preventDefault();
@@ -259,33 +273,36 @@ export function attachBenchInteraction(
     }
     const id = picked?.id ?? null;
     canvas.setPointerCapture?.(e.pointerId);
+    const where = { plane, topPx: strip.topPx };
     if (id) {
       const measureFrom = e.shiftKey && !e.altKey && selectedId !== id && findElement(setup, selectedId) ? selectedId : null;
       if (!measureFrom) store.select(id);
       const start = findElement(setup, id)!;
       const axis = e.altKey ? 'y' : 'z';
-      gesture = { kind: 'element', id, axis, startPx: px, startPy: py, start, key: `drag:${id}:${++gestureCount}`, measureFrom };
-      canvas.style.cursor = axis === 'y' && heightOf(start, plane()) === null ? 'not-allowed' : 'grabbing';
+      gesture = { kind: 'element', id, axis, startPx: px, startPy: py, start, key: `drag:${id}:${++gestureCount}`, measureFrom, ...where };
+      canvas.style.cursor = axis === 'y' && heightOf(start, plane) === null ? 'not-allowed' : 'grabbing';
     } else {
-      gesture = { kind: 'pan', lastPx: px, lastPy: py, downPx: px, downPy: py, moved: false };
+      gesture = { kind: 'pan', lastPx: px, lastPy: py, downPx: px, downPy: py, moved: false, ...where };
     }
     e.preventDefault();
   });
 
   canvas.addEventListener('pointermove', (e) => {
-    const [px, py] = local(e);
-    const view = getView();
-    if (gesture?.kind === 'pan') {
-      if (!gesture.moved && Math.hypot(px - gesture.downPx, py - gesture.downPy) <= CLICK_SLOP_PX) return;
-      gesture.moved = true;
-      canvas.style.cursor = 'move';
-      setView(pan(view, px - gesture.lastPx, py - gesture.lastPy));
-      gesture.lastPx = px;
-      gesture.lastPy = py;
-      reportHover(px, py, null);
-      return;
-    }
-    if (gesture?.kind === 'element') {
+    const [px, pyCanvas] = local(e);
+    if (gesture) {
+      // A gesture stays in the strip it started in, wherever the pointer goes.
+      const view = stripView(gesture.topPx);
+      const py = pyCanvas - gesture.topPx;
+      if (gesture.kind === 'pan') {
+        if (!gesture.moved && Math.hypot(px - gesture.downPx, py - gesture.downPy) <= CLICK_SLOP_PX) return;
+        gesture.moved = true;
+        canvas.style.cursor = 'move';
+        layout.setView(gesture.plane, pan(view, px - gesture.lastPx, py - gesture.lastPy));
+        gesture.lastPx = px;
+        gesture.lastPy = py;
+        reportHover(px, pyCanvas, null);
+        return;
+      }
       const drag = gesture;
       const current = findElement(store.get().setup, drag.id);
       if (!current) return;
@@ -301,29 +318,29 @@ export function attachBenchInteraction(
         value = e.shiftKey ? Math.round(raw) : roundToPixel(raw, 1 / pxPerMmZ(view));
         if (!Number.isFinite(value) || value === current.z) return;
       } else {
-        const startY = heightOf(drag.start, plane());
+        const startY = heightOf(drag.start, drag.plane);
         if (startY === null) return;
         const raw = startY - (py - drag.startPy) / pxPerMmY(view);
         value = roundToPixel(raw, 1 / pxPerMmY(view));
-        if (!Number.isFinite(value) || value === heightOf(current, plane())) return;
+        if (!Number.isFinite(value) || value === heightOf(current, drag.plane)) return;
       }
-      const dragPlane = plane();
       store.apply(
-        (s) => updateElement(s, drag.id, (item) => moved(item, drag.axis, value, drag.start, dragPlane)),
+        (s) => updateElement(s, drag.id, (item) => moved(item, drag.axis, value, drag.start, drag.plane)),
         `Move ${current.label || kindNames[current.kind]}`,
         { coalesce: drag.key },
       );
-      reportHover(px, py, drag.id);
+      reportHover(px, pyCanvas, drag.id);
       return;
     }
-    const picked = pick(view, shown(), px, py);
+    const { view, py, shown } = at(px, pyCanvas);
+    const picked = pick(view, shown, px, py);
     canvas.style.cursor = picked?.kind === 'measurement' ? 'pointer' : picked ? 'grab' : '';
-    reportHover(px, py, picked?.kind === 'element' ? picked.id : null);
+    reportHover(px, pyCanvas, picked?.kind === 'element' ? picked.id : null);
   });
 
   const end = (e: PointerEvent) => {
     if (!gesture) return;
-    const [px, py] = local(e);
+    const [px, pyCanvas] = local(e);
     if (gesture.kind === 'pan' && !gesture.moved && e.type === 'pointerup') store.select(null);
     if (gesture.kind === 'element' && gesture.measureFrom && e.type === 'pointerup') {
       const [from, to] = [gesture.measureFrom, gesture.id];
@@ -334,9 +351,10 @@ export function attachBenchInteraction(
     }
     gesture = null;
     canvas.releasePointerCapture?.(e.pointerId);
-    const picked = pick(getView(), shown(), px, py);
+    const { view, py, shown } = at(px, pyCanvas);
+    const picked = pick(view, shown, px, py);
     canvas.style.cursor = picked?.kind === 'measurement' ? 'pointer' : picked ? 'grab' : '';
-    reportHover(px, py, picked?.kind === 'element' ? picked.id : null);
+    reportHover(px, pyCanvas, picked?.kind === 'element' ? picked.id : null);
   };
   canvas.addEventListener('pointerup', end);
   canvas.addEventListener('pointercancel', end);
@@ -348,18 +366,21 @@ export function attachBenchInteraction(
     'wheel',
     (e) => {
       e.preventDefault();
-      const [px, py] = local(e);
+      const [px, pyCanvas] = local(e);
+      const { view, py, plane } = at(px, pyCanvas);
       // Browsers turn Shift+wheel into horizontal scrolling.
       const delta = (e.deltaY || e.deltaX) * (e.deltaMode === 1 ? WHEEL_LINE_PX : 1);
-      setView(zoomAbout(getView(), px, py, Math.exp(-delta * WHEEL_ZOOM_PER_PX), e.shiftKey ? 'y' : 'both'));
-      reportHover(px, py, hitTest(getView(), shown(), px, py));
+      layout.setView(plane, zoomAbout(view, px, py, Math.exp(-delta * WHEEL_ZOOM_PER_PX), e.shiftKey ? 'y' : 'both'));
+      const after = at(px, pyCanvas);
+      reportHover(px, pyCanvas, hitTest(after.view, after.shown, px, after.py));
     },
     { passive: false },
   );
 
   canvas.addEventListener('dblclick', (e) => {
-    const [px, py] = local(e);
-    if (!pick(getView(), shown(), px, py)) hooks.onFit?.();
+    const [px, pyCanvas] = local(e);
+    const { view, py, shown } = at(px, pyCanvas);
+    if (!pick(view, shown, px, py)) hooks.onFit?.();
   });
 
   window.addEventListener('keydown', (e) => {
