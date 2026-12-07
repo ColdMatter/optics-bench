@@ -33,3 +33,49 @@ def test_edits_are_refused_as_the_app_would_refuse_the_file():
         setup.replace("lens", focalLenghtMm=150)
     assert setup.replace("lens", z=120)["lens"]["z"] == 120
     assert Setup.from_json(setup.to_json()).to_json() == setup.to_json()
+
+
+def _elliptical():
+    """1.2 mm by 0.4 mm beam through a cylindrical telescope in x (f −25 then 75), 780 nm."""
+    return Setup(
+        {
+            "version": 3,
+            "sources": [
+                {"kind": "gaussian", "id": "g", "label": "G", "z": 0, "y": 0, "wavelengthsNm": [780], "angleDeg": 0,
+                 "waistRadiusMm": {"x": 0.4, "y": 1.2}, "waistZ": 0, "m2": 1},
+            ],
+            "optics": [
+                {"kind": "ideal", "id": "a", "label": "A", "z": 40, "decentreMm": 0, "tiltDeg": 0,
+                 "focalLengthMm": {"x": -25, "y": None}, "apertureMm": 25},
+                {"kind": "ideal", "id": "b", "label": "B", "z": 100, "decentreMm": 0, "tiltDeg": 0,
+                 "focalLengthMm": {"x": 75, "y": None}, "apertureMm": 25},
+            ],
+            "glasses": {},
+        }
+    )
+
+
+def test_replace_sets_x_fields_on_a_symmetric_element():
+    setup = load(GAUSSIAN_AND_IDEAL_LENS)
+    assert setup.replace("lens", decentreXMm=1.0)["lens"]["decentreXMm"] == 1.0
+    assert setup.replace("m1", x=0.5)["m1"]["x"] == 0.5
+    with pytest.raises(KeyError, match="phaseX"):
+        setup.replace("lens", phaseX=[])
+
+
+def test_per_plane_radius():
+    setup = load(GAUSSIAN_AND_IDEAL_LENS).replace("m1", waistRadiusMm={"x": 0.3, "y": 1.0})
+    assert setup.beam_radius("m1", 0, plane="x") == pytest.approx(0.3)
+    assert setup.beam_radius("m1", 0) == pytest.approx(1.0)
+
+
+def test_round_at_matches_engine():
+    setup = _elliptical()
+    zs = setup.round_at("g")
+    assert len(zs) > 0
+    np.testing.assert_allclose(setup.beam_radius("g", zs, plane="x"), setup.beam_radius("g", zs, plane="y"), atol=1e-6)
+
+
+def test_bad_plane():
+    with pytest.raises(ValueError, match="plane"):
+        _elliptical().beam_radius("g", 0, plane="z")

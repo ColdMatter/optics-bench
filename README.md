@@ -102,7 +102,7 @@ best.plot(z_end=450)
 best.save("best.json")
 ```
 
-A `Setup` is immutable: `replace(id, **fields)` returns a changed copy, and `scan` is a loop over `replace`. Sources and optics are addressed by id, and fields and readouts use the file's names and units (camelCase; mm, nm, degrees). `setup["L2"]` is a copy of one element and `setup.ids` lists them. Readouts take `wavelength_nm` when a source has more than one wavelength:
+A `Setup` is immutable: `replace(id, **fields)` returns a changed copy, and `scan` is a loop over `replace`. Sources and optics are addressed by id, and fields and readouts use the file's names and units (camelCase; mm, nm, degrees). `setup["L2"]` is a copy of one element and `setup.ids` lists them. Readouts take `wavelength_nm` when a source has more than one wavelength, and `plane="x"` for the top view (the default, `"y"`, is the side view). `replace` also sets the x-plane fields an element doesn't yet carry (`x`, `angleXDeg`, `decentreXMm`, `phaseX`, a lens's `rotationDeg`), and a size or power takes `{"x": …, "y": …}`:
 
 | Method | Gives |
 | --- | --- |
@@ -111,8 +111,9 @@ A `Setup` is immutable: `replace(id, **fields)` returns a changed copy, and `sca
 | `focus(source)` | Paraxial and best focus after the last optic of a point or collimated source |
 | `focus_shift(source, min_nm, max_nm, steps)` | Paraxial focus against wavelength |
 | `screen_spot(source, screen)`, `magnification(source, screen)` | Ray heights, centroid and RMS on a screen; magnification there |
+| `round_at(source)` | Where a Gaussian beam is round (its x and y radii equal), as an array of z; empty if it never is |
 | `warnings()` | The bench's warnings |
-| `solve(targets, variables)` | The app's solver: the solved setup and its residuals. Targets and variables as in `src/engine/solver.ts` |
+| `solve(targets, variables)` | The app's solver: the solved setup and its residuals. Targets and variables as in `src/engine/solver.ts`, including a target's `plane` (`"x"`, `"y"` or `"both"`) and the `round` kind |
 | `plot(ax=None, z_end=None)` | The bench in Matplotlib: optics, rays and Gaussian envelopes |
 
 Each call validates and traces the setup afresh, about 2 ms a scan point. Tests: `cd python && uv run pytest`.

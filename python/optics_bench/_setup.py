@@ -25,6 +25,25 @@ def _plain(value: Any) -> Any:
     return value
 
 
+def _plane(plane: str) -> str:
+    if plane not in ("x", "y"):
+        raise ValueError(f'plane must be "x" or "y", not {plane!r}')
+    return plane
+
+
+# Fields with an x-plane counterpart that a symmetric element doesn't carry until set, by element kind.
+_X_FIELDS = {
+    "point": {"x"},
+    "collimated": {"x", "angleXDeg"},
+    "gaussian": {"x", "angleXDeg"},
+    "lens": {"decentreXMm", "rotationDeg"},
+    "ideal": {"decentreXMm"},
+    "slm": {"decentreXMm", "phaseX"},
+    "aperture": {"decentreXMm"},
+    "screen": set(),
+}
+
+
 def _floats(values: list[float | None]) -> np.ndarray:
     return np.array([np.nan if v is None else v for v in values], dtype=float)
 
@@ -80,11 +99,14 @@ class Setup:
         return f"Setup(sources: {describe(self._data['sources'])}; optics: {describe(self._data['optics'])})"
 
     def replace(self, element_id: str, **fields: Any) -> "Setup":
-        """A copy with the given fields of one source or optic changed, e.g. ``replace("L2", z=300)``."""
+        """A copy with the given fields of one source or optic changed, e.g. ``replace("L2", z=300)``. The x-plane
+        fields (``x``, ``angleXDeg``, ``decentreXMm``, ``phaseX``, a lens's ``rotationDeg``) can be set on any element
+        of a kind that has them, and a size or power takes ``{"x": …, "y": …}`` to differ between the planes."""
         element = self[element_id]
-        unknown = sorted(set(fields) - set(element) | set(fields) & {"id", "kind"})
+        known = set(element) | _X_FIELDS[element["kind"]]
+        unknown = sorted(set(fields) - known | set(fields) & {"id", "kind"})
         if unknown:
-            settable = sorted(set(element) - {"id", "kind"})
+            settable = sorted(known - {"id", "kind"})
             raise KeyError(f"{element_id!r} has no settable field {unknown}; it has {settable}")
         data = self.to_dict()
         for group in ("sources", "optics"):
@@ -110,58 +132,75 @@ class Setup:
             raise ValueError(f"Source {source_id!r} has wavelengths {available} nm, not {wavelength_nm}")
         return wavelength_nm
 
-    def _profile(self, source_id, z, wavelength_nm, key):
+    def _profile(self, source_id, z, wavelength_nm, key, plane):
         zs = np.atleast_1d(np.asarray(z, dtype=float))
-        profile = self._call("beamProfile", source_id, self._wavelength(source_id, wavelength_nm), zs)
+        profile = self._call("beamProfile", source_id, self._wavelength(source_id, wavelength_nm), zs, _plane(plane))
         values = _floats(profile[key])
         return values if np.ndim(z) else float(values[0])
 
-    def beam_radius(self, source_id: str, z: float | Iterable[float], wavelength_nm: float | None = None):
+    # Every readout takes ``plane="y"`` (the side view) or ``"x"`` (the top view).
+
+    def beam_radius(
+        self, source_id: str, z: float | Iterable[float], wavelength_nm: float | None = None, *, plane: str = "y"
+    ):
         """1/e² radius (mm) of a Gaussian source's beam at z (mm), a float or an array like z. NaN where the beam
         doesn't reach (blocked, or before the source). Beyond the bench's drawn end it carries on in free space."""
-        return self._profile(source_id, z, wavelength_nm, "radiusMm")
+        return self._profile(source_id, z, wavelength_nm, "radiusMm", plane)
 
-    def beam_centre(self, source_id: str, z: float | Iterable[float], wavelength_nm: float | None = None):
+    def beam_centre(
+        self, source_id: str, z: float | Iterable[float], wavelength_nm: float | None = None, *, plane: str = "y"
+    ):
         """Height (mm) of a Gaussian beam's centre ray at z, as ``beam_radius``."""
-        return self._profile(source_id, z, wavelength_nm, "centreMm")
+        return self._profile(source_id, z, wavelength_nm, "centreMm", plane)
 
-    def waists(self, source_id: str, wavelength_nm: float | None = None) -> list[dict[str, Any]]:
+    def round_at(self, source_id: str, wavelength_nm: float | None = None) -> np.ndarray:
+        """Ascending z (mm) where a Gaussian beam is round, its x and y radii equal. Empty if it never is."""
+        return np.array(self._call("roundAt", source_id, self._wavelength(source_id, wavelength_nm)), dtype=float)
+
+    def waists(self, source_id: str, wavelength_nm: float | None = None, *, plane: str = "y") -> list[dict[str, Any]]:
         """A Gaussian beam's waists: at the source, then after each powered optic (``afterOpticId``)."""
-        return self._call("gaussian", source_id, self._wavelength(source_id, wavelength_nm))["waists"]
+        return self._call("gaussian", source_id, self._wavelength(source_id, wavelength_nm), _plane(plane))["waists"]
 
-    def gaussian_warnings(self, source_id: str, wavelength_nm: float | None = None) -> list[dict[str, Any]]:
+    def gaussian_warnings(
+        self, source_id: str, wavelength_nm: float | None = None, *, plane: str = "y"
+    ) -> list[dict[str, Any]]:
         """Why a Gaussian readout is unreliable: ``clipped`` or ``tilted`` at an optic. Empty when it is fine."""
-        return self._call("gaussian", source_id, self._wavelength(source_id, wavelength_nm))["warnings"]
+        return self._call("gaussian", source_id, self._wavelength(source_id, wavelength_nm), _plane(plane))["warnings"]
 
-    def focus(self, source_id: str, wavelength_nm: float | None = None) -> dict[str, Any]:
+    def focus(self, source_id: str, wavelength_nm: float | None = None, *, plane: str = "y") -> dict[str, Any]:
         """Paraxial and best focus after the last optic of a point or collimated source, as the readouts panel."""
         nm = self._wavelength(source_id, wavelength_nm)
-        return next(f for f in self._call("focus", source_id) if f["wavelengthNm"] == nm)
+        return next(f for f in self._call("focus", source_id, _plane(plane)) if f["wavelengthNm"] == nm)
 
     def focus_shift(
-        self, source_id: str, min_nm: float, max_nm: float, steps: int = 50
+        self, source_id: str, min_nm: float, max_nm: float, steps: int = 50, *, plane: str = "y"
     ) -> tuple[np.ndarray, np.ndarray]:
         """Paraxial focus z against wavelength, for any wavelengths, not just the source's."""
-        curve = self._call("focusShift", source_id, min_nm, max_nm, steps)
+        curve = self._call("focusShift", source_id, min_nm, max_nm, steps, _plane(plane))
         return _floats([p["wavelengthNm"] for p in curve]), _floats([p["paraxialZ"] for p in curve])
 
-    def screen_spot(self, source_id: str, screen_id: str, wavelength_nm: float | None = None) -> dict[str, Any]:
+    def screen_spot(
+        self, source_id: str, screen_id: str, wavelength_nm: float | None = None, *, plane: str = "y"
+    ) -> dict[str, Any]:
         """Where a point or collimated source's rays cross a screen: ``heightsMm``, ``centroidMm``, ``rmsMm``."""
         nm = self._wavelength(source_id, wavelength_nm)
         self[screen_id]
-        return next(s for s in self._call("screenSpots", source_id, screen_id) if s["wavelengthNm"] == nm)
+        spots = self._call("screenSpots", source_id, screen_id, _plane(plane))
+        return next(s for s in spots if s["wavelengthNm"] == nm)
 
-    def magnification(self, source_id: str, screen_id: str, wavelength_nm: float | None = None) -> dict[str, Any]:
+    def magnification(
+        self, source_id: str, screen_id: str, wavelength_nm: float | None = None, *, plane: str = "y"
+    ) -> dict[str, Any]:
         """Magnification at a screen: ``value``, or ``None`` with a ``reason``."""
         nm = self._wavelength(source_id, wavelength_nm)
-        by_screen = self._call("magnifications", source_id)
+        by_screen = self._call("magnifications", source_id, _plane(plane))
         if screen_id not in by_screen:
             raise KeyError(f"{screen_id!r} is not a screen after source {source_id!r}")
         return next(m for m in by_screen[screen_id] if m["wavelengthNm"] == nm)
 
-    def warnings(self) -> list[dict[str, Any]]:
+    def warnings(self, *, plane: str = "y") -> list[dict[str, Any]]:
         """The bench's warnings: ``overlap``, ``unknown-glass``, ``glass-extrapolated``, ``slm-pitch-limit``."""
-        return self._call("warnings")
+        return self._call("warnings", _plane(plane))
 
     def solve(
         self, targets: list[Mapping[str, Any]], variables: list[Mapping[str, Any]]
@@ -173,9 +212,18 @@ class Setup:
         result = self._call("solve", targets, variables)
         return Setup.from_json(result.pop("setup")), result
 
-    def plot(self, ax=None, rays: bool = True, beams: bool = True, labels: bool = True, z_end: float | None = None):
-        """Draws the bench (optics, rays and Gaussian envelopes) on a Matplotlib axes, and returns it. It ends
-        where the app's bench does, or at ``z_end`` (mm) if that is further."""
+    def plot(
+        self,
+        ax=None,
+        rays: bool = True,
+        beams: bool = True,
+        labels: bool = True,
+        z_end: float | None = None,
+        *,
+        plane: str = "y",
+    ):
+        """Draws the bench (optics, rays and Gaussian envelopes) in one plane on a Matplotlib axes, and returns it.
+        It ends where the app's bench does, or at ``z_end`` (mm) if that is further."""
         from ._plot import plot
 
-        return plot(self, ax, rays=rays, beams=beams, labels=labels, z_end=z_end)
+        return plot(self, ax, rays=rays, beams=beams, labels=labels, z_end=z_end, plane=_plane(plane))
