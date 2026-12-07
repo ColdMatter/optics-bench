@@ -10,7 +10,7 @@
 //
 // Every lens is read with the app's own .zmx parser. Its part number comes from the catalogue
 // record: the NAME line inside the .zmx is often a description. A lens is left out if the parser
-// rejects it (unsupported surface types such as toroidal, odd asphere or GRIN) or if it names a
+// rejects it (unsupported surface types such as odd asphere or GRIN, or a true toroid) or if it names a
 // glass that src/data/glasses.json lacks. The parts left out, and why, are listed in
 // scripts/vendor-cache/catalogue-skipped.txt.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -42,11 +42,7 @@ async function catalogueBytes() {
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}. If the link has moved, download the zip from ${CATALOGUE_PAGE} and pass its path.`);
     }
-    writeFileSync(
-  join(root, 'tests', 'fixtures', 'thorlabs-cylindrical-efl.json'),
-  `{\n${cylindricalEfl.map(([part, efl]) => `  ${JSON.stringify(part)}: ${efl}`).join(',\n')}\n}\n`,
-);
-mkdirSync(cacheDir, { recursive: true });
+    mkdirSync(cacheDir, { recursive: true });
     writeFileSync(cachedZip, Buffer.from(await response.arrayBuffer()));
   }
   if (!existsSync(cachedZip)) throw new Error(`no cached catalogue at ${cachedZip}; run without --offline first`);

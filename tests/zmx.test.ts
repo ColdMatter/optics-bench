@@ -158,6 +158,16 @@ describe('cylindrical (toroidal) lenses', () => {
     expect(p.designWavelengthNm).toBe(587.6);
   });
 
+  test('surfaces that disagree on the x half-width all take the smallest', () => {
+    // Thorlabs' LJ1054L1 files give its two faces x half-widths of 14 and 25.5 mm: one part has one outline.
+    const lines = ljText.split(/\r?\n/);
+    const second = lines.findIndex((l, i) => i > lines.findIndex((m) => m.includes('SQAP')) && l.includes('SQAP'));
+    lines[second] = lines[second]!.replace('SQAP 8 9', 'SQAP 12.5 9');
+    const p = parseZmx(lines.join('\n'), 'Thorlabs', 'LJ1014L1-A.zmx');
+    expect(p.surfaces.map((t) => t.semiDiameterXMm)).toEqual([8, 8]);
+    expect(p.surfaces.map((t) => t.semiDiameterMm)).toEqual([9, 9]);
+  });
+
   test('AYL108-B maps PARM 3…8 to A4…A14', () => {
     const p = parseZmx(aylText, 'Thorlabs', 'AYL108-B.zmx');
     expect(p.cylindrical).toBe(true);
