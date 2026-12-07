@@ -588,54 +588,70 @@ function drawRays(ctx: CanvasRenderingContext2D, view: View, trace: SetupTrace) 
   ctx.globalAlpha = 1;
 }
 
-/** A beam's envelope and centre line; `outline` draws only the envelope's edges, dashed (the other plane's beam). */
-function drawGaussian(ctx: CanvasRenderingContext2D, view: View, g: GaussianTrace, outline = false) {
-  const colour = wavelengthColour(g.wavelengthNm);
-  const upper: Pt[] = [];
-  const lower: Pt[] = [];
-  const flush = () => {
-    if (upper.length > 1) {
-      if (!outline) {
-        ctx.beginPath();
-        ctx.moveTo(upper[0]![0], upper[0]![1]);
-        for (const [x, y] of upper) ctx.lineTo(x, y);
-        for (const [x, y] of [...lower].reverse()) ctx.lineTo(x, y);
-        ctx.closePath();
-        ctx.globalAlpha = 0.18;
-        ctx.fillStyle = colour;
-        ctx.fill();
-      }
-      ctx.beginPath();
-      for (const edge of [upper, lower]) edge.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
-      ctx.globalAlpha = outline ? 0.7 : 0.55;
-      ctx.strokeStyle = colour;
-      ctx.lineWidth = 1;
-      if (outline) ctx.setLineDash([4, 3]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-    upper.length = 0;
-    lower.length = 0;
-  };
+/** The height of a beam's centre line at z, or null outside its traced segments. */
+function centreAt(g: GaussianTrace, z: number): number | null {
+  const s = g.segments.find((seg) => z >= seg.zStart && z <= seg.zEnd);
+  if (!s) return null;
+  const [c0, c1] = [s.centre[0]!, s.centre[s.centre.length - 1]!];
+  return c1[0] === c0[0] ? c0[1] : c0[1] + ((z - c0[0]) / (c1[0] - c0[0])) * (c1[1] - c0[1]);
+}
+
+/**
+ * Screen points of a beam's upper and lower envelope edges, one pair of runs per segment in view. The edges sit
+ * at ±w about the centre line of `about`: the beam's own, or, for the other plane's beam drawn as an outline,
+ * this plane's beam, since the other plane's centre is a position on an axis this view doesn't show.
+ */
+export function envelopeEdges(view: View, g: GaussianTrace, about: GaussianTrace = g): [Pt[], Pt[]][] {
+  const runs: [Pt[], Pt[]][] = [];
   for (const s of g.segments) {
     const lo = Math.max(s.zStart, view.zMin);
     const hi = Math.min(s.zEnd, view.zMax);
     if (!(hi > lo)) continue;
-    const [c0, c1] = [s.centre[0]!, s.centre[s.centre.length - 1]!];
-    const centreY = (z: number) => (c1[0] === c0[0] ? c0[1] : c0[1] + ((z - c0[0]) / (c1[0] - c0[0])) * (c1[1] - c0[1]));
     const n = Math.max(2, Math.ceil(((hi - lo) * pxPerMmZ(view)) / 2));
     const zs = Array.from({ length: n + 1 }, (_, i) => lo + ((hi - lo) * i) / n);
     const waistZ = s.zStart - s.qStart.re;
     if (waistZ > lo && waistZ < hi) zs.push(waistZ);
     zs.sort((a, b) => a - b);
+    const upper: Pt[] = [];
+    const lower: Pt[] = [];
     for (const z of zs) {
       const w = radiusAt(g, z);
-      if (w === null || !Number.isFinite(w)) continue;
-      const y = centreY(z);
+      const y = centreAt(about, z);
+      if (w === null || !Number.isFinite(w) || y === null) continue;
       upper.push(toScreen(view, z, y + w));
       lower.push(toScreen(view, z, y - w));
     }
-    flush();
+    if (upper.length > 1) runs.push([upper, lower]);
+  }
+  return runs;
+}
+
+/**
+ * A beam's envelope and centre line. With `about` (this plane's beam from the same source and wavelength), only
+ * the envelope's edges, dashed: the other plane's beam.
+ */
+function drawGaussian(ctx: CanvasRenderingContext2D, view: View, g: GaussianTrace, about?: GaussianTrace) {
+  const colour = wavelengthColour(g.wavelengthNm);
+  const outline = about !== undefined;
+  for (const [upper, lower] of envelopeEdges(view, g, about)) {
+    if (!outline) {
+      ctx.beginPath();
+      ctx.moveTo(upper[0]![0], upper[0]![1]);
+      for (const [x, y] of upper) ctx.lineTo(x, y);
+      for (const [x, y] of [...lower].reverse()) ctx.lineTo(x, y);
+      ctx.closePath();
+      ctx.globalAlpha = 0.18;
+      ctx.fillStyle = colour;
+      ctx.fill();
+    }
+    ctx.beginPath();
+    for (const edge of [upper, lower]) edge.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+    ctx.globalAlpha = outline ? 0.7 : 0.55;
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = 1;
+    if (outline) ctx.setLineDash([4, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
   if (outline) {
     ctx.globalAlpha = 1;
@@ -800,7 +816,10 @@ export function drawBench(
     else if (item.id === opts.hoverId) halo(ctx, view, item, theme.accent, 0.14);
   }
   if (opts.showGaussian) {
-    for (const g of opts.otherGaussians ?? []) drawGaussian(ctx, view, g, true);
+    for (const g of opts.otherGaussians ?? []) {
+      const about = gaussians.find((h) => h.sourceId === g.sourceId && h.wavelengthNm === g.wavelengthNm);
+      if (about) drawGaussian(ctx, view, g, about);
+    }
     for (const g of gaussians) drawGaussian(ctx, view, g);
   }
   for (const o of setup.optics) drawOptic(ctx, view, o, theme, strokeFor(o.id));

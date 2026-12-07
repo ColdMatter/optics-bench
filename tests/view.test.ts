@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { hitTest, hoverLines, pick } from '../src/ui/bench/interact';
-import { measurementMarks } from '../src/ui/bench/draw';
+import { envelopeEdges, measurementMarks } from '../src/ui/bench/draw';
 import { traceGaussians } from '../src/engine/gaussian';
 import { fitAll, fitAllPlanes, fitSplit, pan, toScreen, toWorld, zoomAbout, type View } from '../src/ui/bench/view';
 import { radiusAt } from '../src/engine/gaussian';
@@ -255,6 +255,20 @@ describe('two planes', () => {
     const state = { setup: projectToPlane(s, 'x'), selectedId: null };
     const lines = hoverLines(state, traced('x'), 0, 0.5, 'x', traced('y'));
     expect(lines).toEqual(['z 0.00 mm   x 0.500 mm', 'S1 780 nm: w_y = 1.000 mm, w_x = 300 µm']);
+  });
+
+  test("the other plane's outline is drawn about this plane's centre line", () => {
+    // 2 mm above the axis in y and 3 mm to the side in x: in the side view the x outline must sit about y = 2.
+    const s: Setup = {
+      version: 1,
+      sources: [{ kind: 'gaussian', id: 'g', label: 'S1', z: 0, y: 2, wavelengthsNm: [780], angleDeg: 0, waistRadiusMm: 1, waistZ: 0, m2: 1, xPlane: { y: 3, waistRadiusMm: 0.3 } }],
+      optics: [],
+      glasses: {},
+    };
+    const [gy, gx] = (['y', 'x'] as const).map((plane) => traceGaussians(projectToPlane(s, plane), 100)[0]!);
+    const centres = envelopeEdges(view, gx!, gy!).flatMap(([upper, lower]) => upper.map((u, i) => toWorld(view, u[0], (u[1] + lower[i]![1]) / 2)[1]));
+    expect(centres.length).toBeGreaterThan(0);
+    for (const c of centres) expect(c).toBeCloseTo(2, 6);
   });
 });
 
