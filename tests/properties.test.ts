@@ -2,7 +2,9 @@ import { describe, expect, test } from 'vitest';
 import { createPropertiesPanel, fieldsFor, focalWavelengths, parsePhaseCsv, phaseTermFields } from '../src/ui/properties';
 import { createStore } from '../src/ui/store';
 import type { Aperture, CatalogueLens, GaussianSource, IdealLens, PointSource, Setup } from '../src/engine/types';
-import { catalogue } from '../src/ui/elements';
+import { lensPowerDpt, type TunableLens } from '../src/engine/tuning';
+import { makeGlassLookup } from '../src/engine/glass';
+import { catalogue, newOptic, optotuneGlasses, optotuneLenses } from '../src/ui/elements';
 
 const ideal: IdealLens = { kind: 'ideal', id: 'l', label: 'L1', z: 0, decentreMm: 0, tiltDeg: 0, focalLengthMm: 100, apertureMm: 25 };
 const aperture: Aperture = { kind: 'aperture', id: 'a', label: 'A1', z: 0, decentreMm: 0, diameterMm: 5 };
@@ -187,5 +189,58 @@ describe('focalWavelengths', () => {
     const setup = (sources: Setup['sources']): Setup => ({ version: 1, sources, optics: [], glasses: {} });
     expect(focalWavelengths(setup([{ ...point, wavelengthsNm: [852, 780] }, { ...gaussian, wavelengthsNm: [780, 606] }]))).toEqual([606, 780, 852]);
     expect(focalWavelengths(setup([]))).toEqual([587.6]);
+  });
+});
+
+describe('tunable lens', () => {
+  const model = optotuneLenses[0]!;
+  const etl = { ...(newOptic('lens', { setup: { version: 1, sources: [], optics: [], glasses: {} }, selectedId: null }, model.prescription, model.tuning) as TunableLens), id: 't' };
+  const setup: Setup = { version: 1, sources: [], optics: [etl], glasses: optotuneGlasses };
+  const lookup = makeGlassLookup(optotuneGlasses);
+  const mount = () => {
+    const store = createStore(setup, null);
+    const container = document.createElement('div');
+    const panel = createPropertiesPanel(container, store);
+    store.select('t');
+    panel.render(store.get(), new Map());
+    store.subscribe(() => panel.render(store.get(), new Map()));
+    return { store, container };
+  };
+  const power = (store: ReturnType<typeof createStore>) => lensPowerDpt(store.get().setup.optics[0] as TunableLens, 530, lookup);
+  const slide = (slider: HTMLInputElement, values: number[]) => {
+    for (const v of values) {
+      slider.value = String(v);
+      slider.dispatchEvent(new Event('input'));
+    }
+    slider.dispatchEvent(new Event('change'));
+  };
+
+  test('the slider spans the power range and one drag is one undo step', () => {
+    const { store, container } = mount();
+    const slider = container.querySelector<HTMLInputElement>('input.power-slider')!;
+    expect(Number(slider.min)).toBeCloseTo(-2, 1);
+    expect(Number(slider.max)).toBeCloseTo(3, 1);
+    slide(slider, [0.5, 1, 1.5]);
+    expect(power(store)).toBeCloseTo(1.5, 9);
+    slide(slider, [-1]);
+    expect(power(store)).toBeCloseTo(-1, 9);
+    store.undo();
+    expect(power(store)).toBeCloseTo(1.5, 9);
+    store.undo();
+    expect(store.get().setup).toBe(setup);
+  });
+
+  test('typing a power sets it; one outside the range is refused', () => {
+    const { store, container } = mount();
+    const field = container.querySelector<HTMLInputElement>('input[aria-label="Optical power (dpt)"]:not(.power-slider)')!;
+    field.value = '2.25';
+    field.dispatchEvent(new Event('input'));
+    field.dispatchEvent(new Event('change'));
+    expect(power(store)).toBeCloseTo(2.25, 9);
+    field.value = '7';
+    field.dispatchEvent(new Event('input'));
+    field.dispatchEvent(new Event('change'));
+    expect(power(store)).toBeCloseTo(2.25, 9);
+    expect(container.querySelector('.field-error:not([hidden])')?.textContent).toMatch(/Must be from/);
   });
 });

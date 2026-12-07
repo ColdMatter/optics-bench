@@ -678,6 +678,24 @@ table.surfaces .num {
   padding: 2px 10px 10px;
 }
 
+.tunable {
+  padding: 4px 0 6px;
+}
+
+.slider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.power-slider {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
 .section-head {
   font-weight: 600;
   margin: 4px 0 6px;
@@ -1025,6 +1043,14 @@ dialog.catalogue {
   align-items: center;
   gap: 8px;
   margin-bottom: 6px;
+}
+
+select.cat-vendor {
+  padding: 3px 4px;
+  background: var(--input-bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
 }
 
 input.cat-search {

@@ -1,9 +1,10 @@
 import extraLenses from '../data/extra-lenses.json';
 import lenses from '../data/lenses.json';
+import optotune from '../data/optotune.json';
 import thorlabsCatalogue from '../data/thorlabs-catalogue.json';
 import { newId } from '../engine/io';
 import { opticExtent } from '../engine/optic';
-import type { GlassData, Id, LensPrescription, Measurement, Optic, Setup, Source, TraceWarning } from '../engine/types';
+import type { GlassData, Id, LensPrescription, LensTuning, Measurement, Optic, Setup, Source, TraceWarning } from '../engine/types';
 import type { AppState, Store } from './store';
 
 /**
@@ -15,6 +16,10 @@ export const catalogue = ([...lenses, ...thorlabsCatalogue, ...extraLenses] as L
   a.partNumber.localeCompare(b.partNumber, 'en', { numeric: true }),
 );
 const DEFAULT_LENS = 'AC254-100-B';
+
+/** Optotune focus-tunable lenses from their Zemax models (`npm run optotune`), and the glasses those use. */
+export const optotuneLenses = optotune.lenses as unknown as { prescription: LensPrescription; tuning: LensTuning }[];
+export const optotuneGlasses = optotune.glasses as unknown as Record<string, GlassData>;
 const GAP_MM = 25;
 
 export type SourceKind = Source['kind'];
@@ -92,14 +97,15 @@ export function newSource(kind: SourceKind, state: AppState): Source {
   }
 }
 
-export function newOptic(kind: OpticKind, state: AppState, prescription?: LensPrescription): Optic {
+export function newOptic(kind: OpticKind, state: AppState, prescription?: LensPrescription, tuning?: LensTuning): Optic {
   const common = { id: newId(), label: nextLabel(state.setup, kind), z: roundMm(zAfterSelection(state) + GAP_MM) };
   const placed = { ...common, decentreMm: 0, tiltDeg: 0 };
   switch (kind) {
     case 'lens': {
       const chosen = prescription ?? catalogue.find((p) => p.partNumber === DEFAULT_LENS);
       if (!chosen) throw new Error(`${DEFAULT_LENS} is missing from the bundled catalogue`);
-      return { ...placed, kind, prescription: chosen, flipped: false };
+      const lens = { ...placed, kind, prescription: chosen, flipped: false };
+      return tuning ? { ...lens, tuning } : lens;
     }
     case 'ideal':
       return { ...placed, kind, focalLengthMm: 100, apertureMm: 25.4 };

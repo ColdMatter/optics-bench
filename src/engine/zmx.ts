@@ -32,7 +32,12 @@ interface RawSurface {
   xdat: Map<number, number>;
   /** SQAP: rectangular aperture half-widths [x, y]. */
   rect: [number, number] | null;
+  /** A curvature pickup solve: curvature = scale × that surface's + offset. */
+  pickup: { from: number; scale: number; offset: number } | null;
 }
+
+/** Zemax solve type 4 on CURV: pick up the curvature of another surface. */
+const PICKUP_SOLVE = '4';
 
 function number(value: string | undefined, keyword: string, surface: number): number {
   const x = value === 'INFINITY' ? Infinity : Number(value);
@@ -86,6 +91,7 @@ export function parseZmx(text: string, vendor = '', fileName?: string): LensPres
           parms: new Map(),
           xdat: new Map(),
           rect: null,
+          pickup: null,
         });
         break;
     }
@@ -96,6 +102,13 @@ export function parseZmx(text: string, vendor = '', fileName?: string): LensPres
         break;
       case 'CURV':
         current.curvature = number(args[0], 'CURV', current.index);
+        if (args[1] === PICKUP_SOLVE) {
+          current.pickup = {
+            from: number(args[2], 'CURV pickup surface', current.index),
+            scale: args[3] === undefined ? 1 : number(args[3], 'CURV pickup scale', current.index),
+            offset: args[4] === undefined ? 0 : number(args[4], 'CURV pickup offset', current.index),
+          };
+        }
         break;
       case 'DISZ':
         current.thickness = number(args[0], 'DISZ', current.index);
@@ -134,6 +147,8 @@ export function parseZmx(text: string, vendor = '', fileName?: string): LensPres
       if ((s.parms.get(2) ?? 0) !== 0) throw new ZmxError(`surface ${s.index}: toroidal y² term (PARM 2) not supported`);
     }
   }
+
+  resolvePickups(surfaces);
 
   const glassy = surfaces.flatMap((s, i) => (s.glass ? [i] : []));
   if (glassy.length === 0) throw new ZmxError('no glass surfaces: the file holds no lens');
@@ -181,6 +196,17 @@ export function parseZmx(text: string, vendor = '', fileName?: string): LensPres
   const designUm = wavelengthsUm.get(primary);
   if (designUm !== undefined && Number.isFinite(designUm) && designUm > 0) lens.designWavelengthNm = Math.round(designUm * 1e6) / 1e3;
   return lens;
+}
+
+/** Applies curvature pickups in surface order, so a chain of pickups resolves too. */
+function resolvePickups(surfaces: RawSurface[]): void {
+  const byIndex = new Map(surfaces.map((s) => [s.index, s]));
+  for (const s of surfaces) {
+    if (!s.pickup) continue;
+    const source = byIndex.get(s.pickup.from);
+    if (!source || source === s) throw new ZmxError(`surface ${s.index}: curvature pickup from missing surface ${s.pickup.from}`);
+    s.curvature = s.pickup.scale * source.curvature + s.pickup.offset;
+  }
 }
 
 // PARM k of an even asphere multiplies r^(2k); its length unit scales as L^(1-2k).

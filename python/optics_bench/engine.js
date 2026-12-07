@@ -28053,6 +28053,32 @@
 			surfaces: surfaces.map((s, i) => readSurface(s, `${surfacesPath}[${i}]`, i === surfaces.length - 1))
 		};
 	}
+	function readTuning(v, path, prescription) {
+		const o = obj(v, path);
+		const lastSurface = prescription.surfaces.length - 1;
+		const surface = numWhere(o.surface, at(path, "surface"), (n) => Number.isInteger(n) && n >= 0 && n <= lastSurface, `an integer from 0 to ${lastSurface}`);
+		const rangePath = at(path, "curvatureRange");
+		const range = numArr(o.curvatureRange, rangePath);
+		if (range.length !== 2 || !(range[0] < range[1])) fail(rangePath, "expected [min, max] with min < max");
+		const tuning = {
+			surface,
+			curvatureRange: [range[0], range[1]]
+		};
+		if (o.linked === void 0) return tuning;
+		const linkedPath = at(path, "linked");
+		const linked = arr(o.linked, linkedPath).map((l, i) => {
+			const lp = `${linkedPath}[${i}]`;
+			const lo = obj(l, lp);
+			return {
+				surface: numWhere(lo.surface, at(lp, "surface"), (n) => Number.isInteger(n) && n >= 0 && n <= lastSurface && n !== surface, `an integer from 0 to ${lastSurface}, not the adaptive surface`),
+				scale: num(lo.scale, at(lp, "scale"))
+			};
+		});
+		return {
+			...tuning,
+			linked
+		};
+	}
 	function readPhaseTerm(v, path) {
 		const o = obj(v, path);
 		const kind = oneOf(o.kind, at(path, "kind"), [
@@ -28115,12 +28141,14 @@
 			if (typeof o.flipped !== "boolean") fail(at(path, "flipped"), "expected true or false");
 			const rotation = o.rotationDeg === void 0 ? 0 : o.rotationDeg;
 			if (rotation !== 0 && rotation !== 90) fail(at(path, "rotationDeg"), "expected 0 or 90");
+			const prescription = readPrescription(o.prescription, at(path, "prescription"));
 			return {
 				...placed,
 				kind,
-				prescription: readPrescription(o.prescription, at(path, "prescription")),
+				prescription,
 				flipped: o.flipped,
 				...rotation === 90 ? { rotationDeg: 90 } : {},
+				...o.tuning === void 0 ? {} : { tuning: readTuning(o.tuning, at(path, "tuning"), prescription) },
 				...xPlaneOf(o, path, {})
 			};
 		}

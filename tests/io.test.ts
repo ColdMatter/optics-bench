@@ -245,3 +245,23 @@ describe('two planes (version 3)', () => {
     expect(rejection(mutated((s) => (s.sources[3].waistRadiusMm = { x: null, y: 1 })))).toMatch(/^sources\[3\]\.waistRadiusMm\.x: /);
   });
 });
+
+describe('tunable lens', () => {
+  const withTuning = (tuning: unknown) => mutated((s) => (s.optics[0].tuning = tuning));
+  test('round trip keeps the tuning', () => {
+    const text = withTuning({ surface: 1, curvatureRange: [-0.01, 0.02] });
+    const setup = parseSetup(text);
+    expect((setup.optics[0] as { tuning?: unknown }).tuning).toEqual({ surface: 1, curvatureRange: [-0.01, 0.02] });
+    expect(parseSetup(serialiseSetup(setup))).toEqual(setup);
+  });
+  test('a lens without tuning has no tuning field', () => expect('tuning' in parseSetup(mutated(() => {})).optics[0]!).toBe(false));
+  test('the surface must be in the prescription', () =>
+    expect(rejection(withTuning({ surface: 2, curvatureRange: [-0.01, 0.02] }))).toMatch(/^optics\[0\]\.tuning\.surface: /));
+  test('linked surfaces round trip and must not be the adaptive one', () => {
+    const tuning = { surface: 0, curvatureRange: [-0.01, 0.02], linked: [{ surface: 1, scale: 1 }] };
+    expect((parseSetup(withTuning(tuning)).optics[0] as { tuning?: unknown }).tuning).toEqual(tuning);
+    expect(rejection(withTuning({ ...tuning, linked: [{ surface: 0, scale: 1 }] }))).toMatch(/^optics\[0\]\.tuning\.linked\[0\]\.surface: /);
+  });
+  test('the range must increase', () =>
+    expect(rejection(withTuning({ surface: 0, curvatureRange: [0.02, -0.01] }))).toMatch(/^optics\[0\]\.tuning\.curvatureRange: /));
+});

@@ -54,7 +54,8 @@ export interface App {
   onFrame(fn: (frame: Frame) => void): () => void;
   requestFrame(): void;
   /** Replaces what "Add optic ▸ Catalogue lens…" does (by default it adds an AC254-100-B). */
-  setCatalogueAction(action: () => void): void;
+  /** Opens the lens catalogue, filtered to `vendor` when given. */
+  setCatalogueAction(action: (vendor?: string) => void): void;
 }
 
 const SAVE_NAME = 'optics-setup.json';
@@ -253,7 +254,7 @@ export function createApp(root: HTMLElement, store: Store): App {
   let toggles: ViewToggles = { showRays: true, showGaussian: true };
   const toggleListeners = new Set<(t: ViewToggles) => void>();
   const frameListeners = new Set<(f: Frame) => void>();
-  let catalogueAction = () => insertElement(store, newOptic('lens', store.get()));
+  let catalogueAction = (_vendor?: string) => insertElement(store, newOptic('lens', store.get()));
 
   let resultsFor: Setup | null = null;
   let cached: TraceResults = emptyResults(store.get().setup);
@@ -281,6 +282,7 @@ export function createApp(root: HTMLElement, store: Store): App {
   );
   const opticMenu = menuButton('Add optic', [
     { label: 'Catalogue lens…', action: () => catalogueAction() },
+    { label: 'Optotune tunable lens…', action: () => catalogueAction('Optotune') },
     ...(['ideal', 'slm', 'aperture', 'screen'] as const).map((kind) => ({ label: kindNames[kind], action: () => addOptic(kind) })),
   ]);
 

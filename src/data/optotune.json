@@ -1,0 +1,442 @@
+{
+  "glasses": {
+    "D263T": {
+      "name": "D263T",
+      "formula": 3,
+      "coefficients": [
+        4.92893007,
+        -1.71992069,
+        2,
+        -1.58419684,
+        -2,
+        0.470848751,
+        -4,
+        -0.0676728424,
+        -6,
+        0.00380082598,
+        -8
+      ],
+      "rangeUm": [
+        0.4358,
+        0.6563
+      ]
+    },
+    "OL1224_VIS": {
+      "name": "OL1224_VIS",
+      "formula": 2,
+      "coefficients": [
+        0,
+        -57989.9304,
+        0.0226608652,
+        57990.5863,
+        0.0226606879,
+        14395.0935,
+        6619519.09
+      ],
+      "rangeUm": [
+        0.38,
+        0.88
+      ]
+    },
+    "MODEL_1.52290_58.50": {
+      "name": "MODEL_1.52290_58.50",
+      "formula": 3,
+      "coefficients": [
+        2.2778802243936056,
+        0.014273206429148262,
+        -2
+      ],
+      "rangeUm": [
+        0.38,
+        1
+      ]
+    },
+    "MODEL_1.41000_49.90": {
+      "name": "MODEL_1.41000_49.90",
+      "formula": 3,
+      "coefficients": [
+        1.9529132552812132,
+        0.012147480076698036,
+        -2
+      ],
+      "rangeUm": [
+        0.38,
+        1
+      ]
+    },
+    "MODEL_1.52310_54.45": {
+      "name": "MODEL_1.52310_54.45",
+      "formula": 3,
+      "coefficients": [
+        2.275377902142151,
+        0.015344238830890242,
+        -2
+      ],
+      "rangeUm": [
+        0.38,
+        1
+      ]
+    },
+    "MODEL_1.52310_54.51": {
+      "name": "MODEL_1.52310_54.51",
+      "formula": 3,
+      "coefficients": [
+        2.275441980828766,
+        0.015327276270027303,
+        -2
+      ],
+      "rangeUm": [
+        0.38,
+        1
+      ]
+    },
+    "OL1224": {
+      "name": "OL1224",
+      "formula": 2,
+      "coefficients": [
+        0,
+        -0.00033458425,
+        0.117414111,
+        0.656829519,
+        0.005248246456,
+        0.215798005,
+        56.28760699
+      ],
+      "rangeUm": [
+        0.38,
+        2.4
+      ]
+    },
+    "OL1129_VIS_NIR": {
+      "name": "OL1129_VIS_NIR",
+      "formula": 2,
+      "coefficients": [
+        0,
+        0.888417343,
+        0.00849958325,
+        0.000445886098,
+        0.149250194,
+        50878.0697,
+        18452383.6
+      ],
+      "rangeUm": [
+        0.4,
+        1.6
+      ]
+    }
+  },
+  "lenses": [
+    {
+      "prescription": {
+        "partNumber": "EL-16-40-TC-5D",
+        "vendor": "Optotune",
+        "source": "zmx",
+        "sourceRef": "https://www.optotune.com/software-download/",
+        "surfaces": [
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 10.75,
+            "thicknessToNextMm": 0.5,
+            "glassAfter": "D263T"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 10.25,
+            "thicknessToNextMm": 4.887009074017,
+            "glassAfter": null
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 8.5,
+            "thicknessToNextMm": 2.442990925983,
+            "glassAfter": "OL1224_VIS"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 9.73,
+            "thicknessToNextMm": 0.5,
+            "glassAfter": "D263T"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 12.5,
+            "thicknessToNextMm": 0,
+            "glassAfter": null
+          }
+        ],
+        "designWavelengthNm": 530
+      },
+      "tuning": {
+        "surface": 2,
+        "curvatureRange": [
+          -0.006890445749631,
+          0.01016932208655
+        ]
+      }
+    },
+    {
+      "prescription": {
+        "partNumber": "EL-16-40-TC-20D",
+        "vendor": "Optotune",
+        "source": "zmx",
+        "sourceRef": "https://www.optotune.com/software-download/",
+        "surfaces": [
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 10.75,
+            "thicknessToNextMm": 0.5,
+            "glassAfter": "D263T"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 10.25,
+            "thicknessToNextMm": 5.615966937117,
+            "glassAfter": null
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 8.5,
+            "thicknessToNextMm": 1.714033062883,
+            "glassAfter": "OL1224_VIS"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 9.73,
+            "thicknessToNextMm": 0.5,
+            "glassAfter": "D263T"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 12.5,
+            "thicknessToNextMm": 0,
+            "glassAfter": null
+          }
+        ],
+        "designWavelengthNm": 530
+      },
+      "tuning": {
+        "surface": 2,
+        "curvatureRange": [
+          -0.03505952037897,
+          0.03282490560751
+        ]
+      }
+    },
+    {
+      "prescription": {
+        "partNumber": "EL-3-10",
+        "vendor": "Optotune",
+        "source": "zmx",
+        "sourceRef": "https://www.optotune.com/software-download/",
+        "surfaces": [
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 2.8,
+            "thicknessToNextMm": 2.4,
+            "glassAfter": "MODEL_1.52290_58.50"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 1.9,
+            "thicknessToNextMm": 0.3,
+            "glassAfter": "OL1224_VIS"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 1.55,
+            "thicknessToNextMm": 0.02,
+            "glassAfter": "MODEL_1.41000_49.90"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 1.55,
+            "thicknessToNextMm": 0.25,
+            "glassAfter": null
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 1.5,
+            "thicknessToNextMm": 0.57,
+            "glassAfter": null
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 1.75,
+            "thicknessToNextMm": 0.1,
+            "glassAfter": "MODEL_1.52310_54.45"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 1.75,
+            "thicknessToNextMm": 0,
+            "glassAfter": null
+          }
+        ],
+        "designWavelengthNm": 555
+      },
+      "tuning": {
+        "surface": 2,
+        "curvatureRange": [
+          -0.1028796026477,
+          0.1028289236011
+        ],
+        "linked": [
+          {
+            "surface": 3,
+            "scale": 1
+          }
+        ]
+      }
+    },
+    {
+      "prescription": {
+        "partNumber": "EL-3.1-10.8",
+        "vendor": "Optotune",
+        "source": "zmx",
+        "sourceRef": "https://www.optotune.com/software-download/",
+        "surfaces": [
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 4.35,
+            "thicknessToNextMm": 0.21,
+            "glassAfter": "MODEL_1.52310_54.51"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 4.35,
+            "thicknessToNextMm": 0.34,
+            "glassAfter": null
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 1.7,
+            "thicknessToNextMm": 0.38,
+            "glassAfter": "OL1224"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 1.9,
+            "thicknessToNextMm": 0.3,
+            "glassAfter": "MODEL_1.52310_54.51"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 1.55,
+            "thicknessToNextMm": 0,
+            "glassAfter": null
+          }
+        ],
+        "designWavelengthNm": 530
+      },
+      "tuning": {
+        "surface": 2,
+        "curvatureRange": [
+          -0.03431873162454,
+          0.03431873162437
+        ]
+      }
+    },
+    {
+      "prescription": {
+        "partNumber": "ML-20-37",
+        "vendor": "Optotune",
+        "source": "zmx",
+        "sourceRef": "https://www.optotune.com/software-download/",
+        "surfaces": [
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 10,
+            "thicknessToNextMm": 1,
+            "glassAfter": "BK7"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 10,
+            "thicknessToNextMm": 2.0391548723496227,
+            "glassAfter": null
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 10,
+            "thicknessToNextMm": 4.518845127650377,
+            "glassAfter": "OL1129_VIS_NIR"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 10,
+            "thicknessToNextMm": 0.5,
+            "glassAfter": "BK7"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 10,
+            "thicknessToNextMm": 0,
+            "glassAfter": null
+          }
+        ],
+        "designWavelengthNm": 550
+      },
+      "tuning": {
+        "surface": 2,
+        "curvatureRange": [
+          -0.05082058134426,
+          0.04085324515807
+        ]
+      }
+    }
+  ]
+}

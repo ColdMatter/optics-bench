@@ -167,3 +167,18 @@ describe('cylindrical lenses', () => {
     }
   });
 });
+
+describe('Optotune tunable lenses in the catalogue', () => {
+  test('listed under their own vendor, with the power range as the type', async () => {
+    const { ALL_VENDORS, byVendor, catalogueEntries, optotuneEntries, vendorOptions } = await import('../src/ui/catalogue');
+    const entries = [...optotuneEntries(), ...catalogueEntries()];
+    expect(vendorOptions(entries)).toEqual(expect.arrayContaining([ALL_VENDORS, 'Optotune', 'Thorlabs']));
+    expect(vendorOptions(entries)[0]).toBe(ALL_VENDORS);
+    const optotune = byVendor(entries, 'Optotune');
+    expect(optotune.map((e) => e.prescription.partNumber)).toEqual(['EL-16-40-TC-5D', 'EL-16-40-TC-20D', 'EL-3-10', 'EL-3.1-10.8', 'ML-20-37']);
+    expect(optotune[0]!.type).toBe('Focus-tunable lens, -2.0 to +3.0 dpt');
+    expect(Object.keys(optotune[0]!.glasses!).sort()).toEqual(['D263T', 'OL1224_VIS']);
+    expect(optotune.every((e) => e.tuning)).toBe(true);
+    expect(byVendor(entries, ALL_VENDORS)).toHaveLength(entries.length);
+  });
+});

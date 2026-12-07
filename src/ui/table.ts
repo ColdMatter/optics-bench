@@ -1,5 +1,7 @@
+import { makeGlassLookup } from '../engine/glass';
 import { isLinked, planeValue, withPlaneValue, type LinkableKey, type PlaneKey } from '../engine/planes';
 import { sortedByAxialStart } from '../engine/trace';
+import { isTunable, lensPowerDpt, tuningWavelengthNm } from '../engine/tuning';
 import type { Id, Optic, Plane, Setup, Source } from '../engine/types';
 import type { ViewMode } from './bench/layout';
 import { formatFull, formatShort, h, numberControl, textControl, type Control } from './controls';
@@ -34,9 +36,14 @@ const shortOrNone = (v: number) => (v === Infinity ? 'none' : formatShort(v));
 /** "2 / 0": a field's y and x values. */
 const pairText = (item: Item, key: PlaneKey) => `${shortOrNone(planeValue(item, key, 'y') as number)} / ${shortOrNone(planeValue(item, key, 'x') as number)}`;
 
-function partText(item: Item): string {
+function partText(item: Item, glasses: Setup['glasses']): string {
   if (isSource(item)) return `${item.wavelengthsNm.join(', ')} nm`;
-  if (item.kind === 'lens') return item.flipped ? `${item.prescription.partNumber} (flipped)` : item.prescription.partNumber;
+  if (item.kind === 'lens') {
+    const part = item.flipped ? `${item.prescription.partNumber} (flipped)` : item.prescription.partNumber;
+    if (!isTunable(item)) return part;
+    const power = lensPowerDpt(item, tuningWavelengthNm(item), makeGlassLookup(glasses));
+    return Number.isFinite(power) ? `${part} · ${power > 0 ? '+' : ''}${power.toFixed(2)} dpt` : part;
+  }
   if (item.kind === 'aperture') return `⌀ ${isLinked(item, 'diameterMm') ? shortOrNone(item.diameterMm) : pairText(item, 'diameterMm')} mm`;
   return '—';
 }
@@ -61,7 +68,7 @@ export function elementsExport(setup: Setup, warnings: Map<Id, string[]>): Expor
   };
   const rows = ordered.map((item, i) => {
     const previous = ordered[i - 1];
-    const part = item.kind === 'ideal' ? `f ${planesText(item, 'focalLengthMm')} mm` : partText(item);
+    const part = item.kind === 'ideal' ? `f ${planesText(item, 'focalLengthMm')} mm` : partText(item, setup.glasses);
     const position: PlaneKey | null = isSource(item) ? 'y' : 'decentreMm' in item ? 'decentreMm' : null;
     return [
       shortKind[item.kind],
@@ -112,6 +119,7 @@ export function createElementsTable(container: HTMLElement, store: Store, viewMo
   );
   container.replaceChildren(table);
   const rows = new Map<Id, Row>();
+  let glasses: Setup['glasses'] = {};
   let lastSelected: Id | null = null;
 
   const setKey = (row: Row, key: string, label: string, value: unknown) =>
@@ -201,7 +209,7 @@ export function createElementsTable(container: HTMLElement, store: Store, viewMo
     else {
       const text = h('td', { class: 'part' });
       row.refreshers.push(() => {
-        text.textContent = partText(row.item);
+        text.textContent = partText(row.item, glasses);
         text.title = text.textContent;
       });
       part = text;
@@ -232,6 +240,7 @@ export function createElementsTable(container: HTMLElement, store: Store, viewMo
     render(state, warnings) {
       const { setup, selectedId } = state;
       positionHeading.textContent = POSITION_HEADING[viewMode()];
+      glasses = setup.glasses;
       const ordered: Item[] = [...setup.sources, ...sortedByAxialStart(setup.optics)];
       const seen = new Set<Id>();
       let previous: HTMLTableRowElement | null = null;
