@@ -76,9 +76,18 @@ def test_round_at_matches_engine():
     np.testing.assert_allclose(setup.beam_radius("g", zs, plane="x"), setup.beam_radius("g", zs, plane="y"), atol=1e-6)
 
 
+def test_a_round_beam_is_one_stretch_not_points():
+    setup = load(GAUSSIAN_AND_IDEAL_LENS).replace("lens", decentreMm=0.5)
+    assert setup.round_at("m1").size == 0
+    stretches = setup.round_stretches("m1")
+    assert stretches.shape == (1, 2) and stretches[0, 0] == 0
+
+
 def test_bad_plane():
     with pytest.raises(ValueError, match="plane"):
         _elliptical().beam_radius("g", 0, plane="z")
+    with pytest.raises(Exception, match="plane must be"):
+        _elliptical().solve([{"kind": "round", "sourceId": "g", "wavelengthNm": 780, "z": 50, "plane": "z"}], [])
 
 
 def test_plot_draws_a_slit_open_in_the_plotted_plane():

@@ -138,15 +138,20 @@ function widthSquaredCoefficients(trace: GaussianTrace, s: GaussianTrace['segmen
   return [k, 2 * k * c, k * (c * c + s.qStart.im * s.qStart.im)];
 }
 
-/**
- * Ascending z where the beam is round (w_x = w_y), inside the stretches both traces cover. A stretch
- * where the two are equal throughout (a symmetric one) gives its start once.
- */
-export function roundAt(y: GaussianTrace, x: GaussianTrace): number[] {
-  const roots: number[] = [];
-  const add = (z: number) => {
-    if (!roots.length || Math.abs(z - roots[roots.length - 1]!) > 1e-9) roots.push(z);
-  };
+/** Where a beam is round: isolated z, stretches where w_x = w_y throughout, and whether that is all of it. */
+export interface RoundRegions {
+  /** Ascending z of isolated crossings (or touches) of w_x and w_y. */
+  points: number[];
+  /** Ascending, merged [start, end] stretches where the two widths are equal throughout. */
+  stretches: [number, number][];
+  /** The beam is round everywhere both planes' traces cover. */
+  everywhere: boolean;
+}
+
+/** Where the beam is round (w_x = w_y), inside the stretches both traces cover. */
+export function roundRegions(y: GaussianTrace, x: GaussianTrace): RoundRegions {
+  const points: number[] = [];
+  const stretches: [number, number][] = [];
   for (const sy of y.segments) {
     for (const sx of x.segments) {
       const lo = Math.max(sy.zStart, sx.zStart);
@@ -161,7 +166,10 @@ export function roundAt(y: GaussianTrace, x: GaussianTrace): number[] {
       const tol = 1e-12 * size;
       const inside = (z: number) => z >= lo - 1e-9 && z <= hi + 1e-9;
       if (Math.abs(a) * zScale ** 2 <= tol && Math.abs(b) * zScale <= tol) {
-        if (Math.abs(c) <= tol) add(lo);
+        if (Math.abs(c) > tol) continue;
+        const last = stretches[stretches.length - 1];
+        if (last && lo <= last[1] + 1e-9) last[1] = Math.max(last[1], hi);
+        else stretches.push([lo, hi]);
         continue;
       }
       let found: number[];
@@ -180,10 +188,24 @@ export function roundAt(y: GaussianTrace, x: GaussianTrace): number[] {
           found = q === 0 ? [0] : [q / a, c / q];
         }
       }
-      for (const z of found.sort((p, r) => p - r)) if (inside(z)) add(Math.min(Math.max(z, lo), hi));
+      for (const z of found) if (inside(z)) points.push(Math.min(Math.max(z, lo), hi));
     }
   }
-  return roots.sort((p, r) => p - r);
+  // A crossing at the edge of a stretch is part of it; one found twice (at a shared boundary) counts once.
+  const inStretch = (z: number) => stretches.some(([lo, hi]) => z >= lo - 1e-9 && z <= hi + 1e-9);
+  const distinct = points
+    .filter((z) => !inStretch(z))
+    .sort((p, r) => p - r)
+    .filter((z, i, all) => i === 0 || Math.abs(z - all[i - 1]!) > 1e-9);
+  const start = Math.max(y.segments[0]?.zStart ?? Infinity, x.segments[0]?.zStart ?? Infinity);
+  const end = Math.min(y.segments.at(-1)?.zEnd ?? -Infinity, x.segments.at(-1)?.zEnd ?? -Infinity);
+  const everywhere = stretches.length === 1 && stretches[0]![0] <= start + 1e-9 && stretches[0]![1] >= end - 1e-9;
+  return { points: distinct, stretches, everywhere };
+}
+
+/** Ascending z where the beam's widths cross or touch; a stretch where they are equal throughout isn't listed (see `roundRegions`). */
+export function roundAt(y: GaussianTrace, x: GaussianTrace): number[] {
+  return roundRegions(y, x).points;
 }
 
 /** w_min/w_max at z, or null where either plane's beam doesn't reach. */

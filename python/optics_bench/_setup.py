@@ -154,8 +154,15 @@ class Setup:
         return self._profile(source_id, z, wavelength_nm, "centreMm", plane)
 
     def round_at(self, source_id: str, wavelength_nm: float | None = None) -> np.ndarray:
-        """Ascending z (mm) where a Gaussian beam is round, its x and y radii equal. Empty if it never is."""
-        return np.array(self._call("roundAt", source_id, self._wavelength(source_id, wavelength_nm)), dtype=float)
+        """Ascending z (mm) where a Gaussian beam's x and y radii cross or touch. A stretch where they stay
+        equal (a round beam) isn't listed here: see ``round_stretches``. Empty if neither."""
+        return np.array(self._call("round", source_id, self._wavelength(source_id, wavelength_nm))["points"], dtype=float)
+
+    def round_stretches(self, source_id: str, wavelength_nm: float | None = None) -> np.ndarray:
+        """``(start, end)`` z (mm) of each stretch where a Gaussian beam stays round, its x and y radii equal
+        throughout, as an array of shape (n, 2). A beam that is round everywhere has one, its whole length."""
+        stretches = self._call("round", source_id, self._wavelength(source_id, wavelength_nm))["stretches"]
+        return np.array(stretches, dtype=float).reshape(-1, 2)
 
     def waists(self, source_id: str, wavelength_nm: float | None = None, *, plane: str = "y") -> list[dict[str, Any]]:
         """A Gaussian beam's waists: at the source, then after each powered optic (``afterOpticId``)."""

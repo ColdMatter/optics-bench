@@ -3,7 +3,7 @@
 // so the setup a notebook computes with goes through the same parseSetup and engine code as the app.
 import { wavelengthColour } from './ui/colours';
 import { focusPerWavelength, focusShiftCurve, screenMagnifications, screenStats } from './engine/focus';
-import { radiusAt, roundAt, traceGaussian } from './engine/gaussian';
+import { radiusAt, roundRegions, traceGaussian } from './engine/gaussian';
 import { parseSetup, serialiseSetup } from './engine/io';
 import { opticExtent } from './engine/optic';
 import { projectToPlane } from './engine/planes';
@@ -88,11 +88,11 @@ function planeOf(plane: unknown): Plane {
 }
 const inPlane = (setup: Setup, plane: unknown) => projectToPlane(setup, planeOf(plane));
 
-/** Ascending z where a Gaussian beam is round (w_x = w_y). */
-function roundAtCall(setup: Setup, sourceId: Id, wavelengthNm: number): number[] {
+/** Where a Gaussian beam is round (w_x = w_y): crossing points, and stretches where it stays round. */
+function roundCall(setup: Setup, sourceId: Id, wavelengthNm: number) {
   const endZ = defaultEndZ(setup);
   const [y, x] = (['y', 'x'] as const).map((plane) => gaussianTrace(projectToPlane(setup, plane), sourceId, wavelengthNm, endZ));
-  return roundAt(y!, x!);
+  return roundRegions(y!, x!);
 }
 
 // Every call that reads a setup takes a trailing plane ('y' when absent) and runs on that plane's projection.
@@ -112,8 +112,14 @@ const calls = {
     focusShiftCurve(inPlane(setup, plane), sourceId, minNm, maxNm, steps),
   screenSpots: (setup: Setup, sourceId: Id, screenId: Id, plane?: Plane) => screenSpots(inPlane(setup, plane), sourceId, screenId),
   magnifications: (setup: Setup, sourceId: Id, plane?: Plane) => Object.fromEntries(screenMagnifications(inPlane(setup, plane), sourceId)),
-  roundAt: roundAtCall,
+  round: roundCall,
   solve: (setup: Setup, targets: Target[], variables: Variable[]) => {
+    for (const t of targets) {
+      const plane = (t as { plane?: unknown }).plane;
+      if (plane !== undefined && plane !== 'x' && plane !== 'y' && plane !== 'both') {
+        throw new Error(`a target's plane must be "x", "y" or "both", not ${JSON.stringify(plane)}`);
+      }
+    }
     const { setup: solved, ...rest } = solve(setup, targets, variables);
     return { setup: serialiseSetup(solved), ...rest };
   },

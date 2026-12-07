@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { makeGlassLookup } from '../src/engine/glass';
-import { ellipticityAt, radiusAt, roundAt, traceGaussian, traceGaussians } from '../src/engine/gaussian';
+import { ellipticityAt, radiusAt, roundAt, roundRegions, traceGaussian, traceGaussians } from '../src/engine/gaussian';
 import { projectToPlane } from '../src/engine/planes';
 import { launchRays, traceRay } from '../src/engine/trace';
 import type { GaussianSource, IdealLens, Setup } from '../src/engine/types';
@@ -186,6 +186,35 @@ describe('two planes: round and elliptical', () => {
       }
     }
     expect(missed).toBe(0);
+  });
+
+  test('a round beam is round everywhere, not at its segment starts', () => {
+    // Round, through a lens decentred in y: the planes differ, the widths never do.
+    const setup: Setup = { version: 1, sources: [source({ wavelengthsNm: [780] })], optics: [ideal({ z: 100, decentreMm: 0.5 })], glasses: {} };
+    const [y, x] = (['y', 'x'] as const).map((plane) => {
+      const s = projectToPlane(setup, plane);
+      return traceGaussian(s.sources[0] as GaussianSource, s.optics, 780, glasses, 300);
+    });
+    expect(roundAt(y!, x!)).toEqual([]);
+    expect(roundRegions(y!, x!)).toEqual({ points: [], stretches: [[0, 300]], everywhere: true });
+  });
+
+  test('a beam round up to a lens in x only has a stretch, then crossings', () => {
+    const setup: Setup = {
+      version: 1,
+      sources: [source({ wavelengthsNm: [780] })],
+      optics: [ideal({ z: 100, focalLengthMm: Infinity, xPlane: { focalLengthMm: 50 } })],
+      glasses: {},
+    };
+    const [y, x] = (['y', 'x'] as const).map((plane) => {
+      const s = projectToPlane(setup, plane);
+      return traceGaussian(s.sources[0] as GaussianSource, s.optics, 780, glasses, 400);
+    });
+    const regions = roundRegions(y!, x!);
+    expect(regions.stretches).toEqual([[0, 100]]);
+    expect(regions.everywhere).toBe(false);
+    expect(regions.points.every((z) => z > 100)).toBe(true);
+    expect(regions.points.length).toBeGreaterThan(0);
   });
 
   test('roundAt is [] for a beam that is never round', () => {

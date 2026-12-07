@@ -13,9 +13,11 @@ import {
   formatLength,
   gaussianRows,
   isOffAxis,
+  OFF_AXIS_NOTE,
   magnificationCell,
   objectSideRmsCell,
   readoutsExport,
+  roundText,
   sourceReadout,
   twoPlaneReadout,
   type ReadoutRow,
@@ -249,6 +251,28 @@ describe('two planes', () => {
     const astig = row(readout(onAxis).rows, 'Astigmatism z_x − z_y')!;
     expect(astig.cells[0]).toMatchObject({ text: `${fx! - fy! < 0 ? '' : '+'}${formatLength(fx! - fy!)}`, span: 2 });
     expect(row(readout(point(1)).rows, 'Astigmatism z_x − z_y')).toBeUndefined();
+  });
+
+  test('a round beam through a decentred lens reads as one plane, and round text names stretches', () => {
+    const setup = elliptical([ideal({ decentreMm: 0.5 })]);
+    const round: Setup = { ...setup, sources: setup.sources.map(({ xPlane: _, ...s }) => s as Source) };
+    const out = readout(round);
+    expect(out.planes).toBeUndefined();
+    expect(row(out.rows, 'Round at z')).toBeUndefined();
+    expect(roundText({ points: [], stretches: [[0, 300]], everywhere: true })).toBe('everywhere');
+    expect(roundText({ points: [172.5451], stretches: [[0, 100]], everywhere: false })).toBe('0.000 – 100.000 mm, 172.545 mm');
+    expect(roundText({ points: [], stretches: [], everywhere: false })).toBe('never');
+  });
+
+  test('off axis in y, the x column carries the off-axis note too', () => {
+    const point = (y: number): Setup => ({
+      version: 1,
+      sources: [{ kind: 'point', id: 's', label: 'S', z: 0, y, wavelengthsNm: [780], coneHalfAngleDeg: 2, rayCount: 11 }],
+      optics: [ideal({ z: 200 })],
+      glasses: {},
+    });
+    const notes = readout(point(1)).notes.map((n) => n.text);
+    expect(notes).toEqual([OFF_AXIS_NOTE]);
   });
 
   test('export flattens spans', () => {

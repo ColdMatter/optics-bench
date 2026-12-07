@@ -6,14 +6,14 @@
 // plane's block, prefixed [y] and [x], then where each Gaussian beam is round. Exits non-zero if
 // any file fails to parse.
 import { readFileSync } from 'node:fs';
-import { focusPerWavelength, screenMagnifications, screenStats, type Magnification } from '../src/engine/focus';
-import { radiusAt, roundAt, traceGaussians } from '../src/engine/gaussian';
+import { focusPerWavelength, isOffAxis, screenMagnifications, screenStats, type Magnification } from '../src/engine/focus';
+import { radiusAt, roundRegions, traceGaussians } from '../src/engine/gaussian';
 import { parseSetup } from '../src/engine/io';
 import { planesIdentical, projectToPlane } from '../src/engine/planes';
 import { traceSetup } from '../src/engine/trace';
 import type { Setup } from '../src/engine/types';
 
-const mm = (v: number | null) => (v === null ? '—' : `${v.toFixed(3)} mm`);
+const mm = (v: number | null) => (v === null ? '—' : `${(Math.abs(v) < 5e-4 ? 0 : v).toFixed(3)} mm`);
 const um = (v: number | null) => (v === null ? '—' : `${(v * 1e3).toFixed(2)} µm`);
 const mag = (m: Magnification | undefined, spotRmsMm?: number | null) => {
   if (!m) return '';
@@ -38,6 +38,13 @@ for (const file of process.argv.slice(2)) {
     continue;
   }
   for (const plane of ['y', 'x'] as const) printPlane(projectToPlane(setup, plane), `[${plane}] `);
+  for (const source of setup.sources) {
+    const offAxis = (['y', 'x'] as const).some((plane) => {
+      const projected = projectToPlane(setup, plane);
+      return isOffAxis(projected, projected.sources.find((s) => s.id === source.id)!);
+    });
+    if (offAxis) console.log(`  ${source.label}: off axis: each plane traces its own meridional fan, so neither is the sagittal focus`);
+  }
   const [y, x] = (['y', 'x'] as const).map((plane) => {
     const projected = projectToPlane(setup, plane);
     return traceGaussians(projected, traceSetup(projected).endZ);
@@ -46,8 +53,11 @@ for (const file of process.argv.slice(2)) {
     const gx = x!.find((g) => g.sourceId === gy.sourceId && g.wavelengthNm === gy.wavelengthNm);
     if (!gx) continue;
     const label = setup.sources.find((s) => s.id === gy.sourceId)?.label;
-    const roots = roundAt(gy, gx);
-    console.log(`  ${label} ${gy.wavelengthNm} nm round at z ${roots.length ? roots.map((z) => mm(z)).join(', ') : 'never'}`);
+    const { points, stretches, everywhere } = roundRegions(gy, gx);
+    const where = [...points.map((z) => [z, mm(z)] as const), ...stretches.map(([a, b]) => [a, `${mm(a)} to ${mm(b)}`] as const)]
+      .sort((p, q) => p[0] - q[0])
+      .map(([, text]) => text);
+    console.log(`  ${label} ${gy.wavelengthNm} nm round at z ${everywhere ? 'everywhere' : where.length ? where.join(', ') : 'never'}`);
   }
 }
 

@@ -27351,15 +27351,10 @@
 			k * (c * c + s.qStart.im * s.qStart.im)
 		];
 	}
-	/**
-	* Ascending z where the beam is round (w_x = w_y), inside the stretches both traces cover. A stretch
-	* where the two are equal throughout (a symmetric one) gives its start once.
-	*/
-	function roundAt(y, x) {
-		const roots = [];
-		const add = (z) => {
-			if (!roots.length || Math.abs(z - roots[roots.length - 1]) > 1e-9) roots.push(z);
-		};
+	/** Where the beam is round (w_x = w_y), inside the stretches both traces cover. */
+	function roundRegions(y, x) {
+		const points = [];
+		const stretches = [];
 		for (const sy of y.segments) for (const sx of x.segments) {
 			const lo = Math.max(sy.zStart, sx.zStart);
 			const hi = Math.min(sy.zEnd, sx.zEnd);
@@ -27375,7 +27370,10 @@
 			const tol = 1e-12 * Math.max(...cy.map((v, i) => Math.abs(v) * zScale ** (2 - i)));
 			const inside = (z) => z >= lo - 1e-9 && z <= hi + 1e-9;
 			if (Math.abs(a) * zScale ** 2 <= tol && Math.abs(b) * zScale <= tol) {
-				if (Math.abs(c) <= tol) add(lo);
+				if (Math.abs(c) > tol) continue;
+				const last = stretches[stretches.length - 1];
+				if (last && lo <= last[1] + 1e-9) last[1] = Math.max(last[1], hi);
+				else stretches.push([lo, hi]);
 				continue;
 			}
 			let found;
@@ -27390,9 +27388,17 @@
 					found = q === 0 ? [0] : [q / a, c / q];
 				}
 			}
-			for (const z of found.sort((p, r) => p - r)) if (inside(z)) add(Math.min(Math.max(z, lo), hi));
+			for (const z of found) if (inside(z)) points.push(Math.min(Math.max(z, lo), hi));
 		}
-		return roots.sort((p, r) => p - r);
+		const inStretch = (z) => stretches.some(([lo, hi]) => z >= lo - 1e-9 && z <= hi + 1e-9);
+		const distinct = points.filter((z) => !inStretch(z)).sort((p, r) => p - r).filter((z, i, all) => i === 0 || Math.abs(z - all[i - 1]) > 1e-9);
+		const start = Math.max(y.segments[0]?.zStart ?? Infinity, x.segments[0]?.zStart ?? Infinity);
+		const end = Math.min(y.segments.at(-1)?.zEnd ?? -Infinity, x.segments.at(-1)?.zEnd ?? -Infinity);
+		return {
+			points: distinct,
+			stretches,
+			everywhere: stretches.length === 1 && stretches[0][0] <= start + 1e-9 && stretches[0][1] >= end - 1e-9
+		};
 	}
 	// src/engine/focus.ts
 	const PARAXIAL_ANGLE_RAD = 1e-4;
@@ -28494,11 +28500,11 @@
 		throw new Error(`plane must be "x" or "y", not ${JSON.stringify(plane)}`);
 	}
 	const inPlane = (setup, plane) => projectToPlane(setup, planeOf(plane));
-	/** Ascending z where a Gaussian beam is round (w_x = w_y). */
-	function roundAtCall(setup, sourceId, wavelengthNm) {
+	/** Where a Gaussian beam is round (w_x = w_y): crossing points, and stretches where it stays round. */
+	function roundCall(setup, sourceId, wavelengthNm) {
 		const endZ = defaultEndZ(setup);
 		const [y, x] = ["y", "x"].map((plane) => gaussianTrace(projectToPlane(setup, plane), sourceId, wavelengthNm, endZ));
-		return roundAt(y, x);
+		return roundRegions(y, x);
 	}
 	const calls = {
 		/** Validates a setup and returns it as `serialiseSetup` writes it. */
@@ -28513,8 +28519,12 @@
 		focusShift: (setup, sourceId, minNm, maxNm, steps, plane) => focusShiftCurve(inPlane(setup, plane), sourceId, minNm, maxNm, steps),
 		screenSpots: (setup, sourceId, screenId, plane) => screenSpots(inPlane(setup, plane), sourceId, screenId),
 		magnifications: (setup, sourceId, plane) => Object.fromEntries(screenMagnifications(inPlane(setup, plane), sourceId)),
-		roundAt: roundAtCall,
+		round: roundCall,
 		solve: (setup, targets, variables) => {
+			for (const t of targets) {
+				const plane = t.plane;
+				if (plane !== void 0 && plane !== "x" && plane !== "y" && plane !== "both") throw new Error(`a target's plane must be "x", "y" or "both", not ${JSON.stringify(plane)}`);
+			}
 			const { setup: solved, ...rest } = solve(setup, targets, variables);
 			return {
 				setup: serialiseSetup(solved),

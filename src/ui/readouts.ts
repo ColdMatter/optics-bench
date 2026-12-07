@@ -1,6 +1,7 @@
-import { focusPerWavelength, focusShiftCurve, screenMagnifications, screenStats, type FocusResult, type Magnification } from '../engine/focus';
-import { ellipticityAt, radiusAt, roundAt } from '../engine/gaussian';
-import { hasPower, opticExtent } from '../engine/optic';
+import { focusPerWavelength, focusShiftCurve, isOffAxis, screenMagnifications, screenStats, type FocusResult, type Magnification } from '../engine/focus';
+
+export { isOffAxis };
+import { ellipticityAt, radiusAt, roundRegions, type RoundRegions } from '../engine/gaussian';
 import type { GaussianTrace, Id, Optic, Plane, Screen, Setup, SetupTrace, Source, TraceWarning } from '../engine/types';
 import type { TraceResults } from './app';
 import { wavelengthColour } from './colours';
@@ -158,14 +159,6 @@ export function gaussianRows(beams: GaussianTrace[], labels: Record<Id, string>)
   return { rows, notes };
 }
 
-/** Off axis: the source is raised or angled, or a decentred or tilted optic lies in its path. */
-export function isOffAxis(setup: Setup, source: Source): boolean {
-  if (source.y !== 0) return true;
-  if (source.kind !== 'point' && source.angleDeg !== 0) return true;
-  return setup.optics.some(
-    (o) => hasPower(o) && opticExtent(o)[0] >= source.z && 'tiltDeg' in o && (o.decentreMm !== 0 || o.tiltDeg !== 0),
-  );
-}
 
 /** Trace warnings in plain words, naming the elements concerned. */
 export function describeWarnings(setup: Setup, warnings: TraceWarning[]): string[] {
@@ -356,6 +349,16 @@ function mergeNotes(y: Note[], x: Note[]): Note[] {
 
 const spanned = (cell: Cell): [Cell, null] => [{ ...cell, span: 2 }, null];
 
+/** "everywhere", "never", or the round points and stretches in z order: "0.000 – 100.000 mm, 172.545 mm". */
+export function roundText({ points, stretches, everywhere }: RoundRegions): string {
+  if (everywhere) return 'everywhere';
+  const parts = [
+    ...points.map((z) => ({ z, text: mm(z) })),
+    ...stretches.map(([a, b]) => ({ z: a, text: `${mm(a).replace(/ mm$/, '')} – ${mm(b)}` })),
+  ].sort((p, q) => p.z - q.z);
+  return parts.length ? parts.map((p) => p.text).join(', ') : 'never';
+}
+
 /** The comparison rows under "Both planes": round at z and ellipticity, or the astigmatic focus difference. */
 function bothPlanesRows(source: Source, results: TraceResults): ReadoutRow[] {
   const { y, x } = results.planes;
@@ -371,8 +374,7 @@ function bothPlanesRows(source: Source, results: TraceResults): ReadoutRow[] {
         title: 'Where the beam is round: w_x = w_y',
         cells: pairs.flatMap(([gy, gx]) => {
           if (!gx) return spanned(DASH);
-          const roots = roundAt(gy, gx);
-          return spanned({ text: roots.length ? roots.map(mm).join(', ') : 'never' });
+          return spanned({ text: roundText(roundRegions(gy, gx)) });
         }),
       },
     ];
@@ -419,6 +421,11 @@ export function twoPlaneReadout(setup: Setup, source: Source, results: TraceResu
   const ry = inPlane(y);
   if (results.identical) return ry;
   const rx = inPlane(x);
+  // Off axis in either plane, neither plane's fan is the whole story: the other's is no sagittal focus either.
+  const inSetup = (p: typeof y) => p.setup.sources.find((s) => s.id === source.id)!;
+  if (isOffAxis(y.setup, inSetup(y)) || isOffAxis(x.setup, inSetup(x))) {
+    for (const r of [ry, rx]) if (!r.notes.some((n) => n.text === OFF_AXIS_NOTE)) r.notes.push({ text: OFF_AXIS_NOTE, warn: false });
+  }
   if (sameReadout(ry, rx)) return ry;
   const both = bothPlanesRows(source, results);
   const columns = ry.wavelengthsNm.length;
