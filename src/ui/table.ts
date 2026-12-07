@@ -1,9 +1,11 @@
+import { isLinked, planeValue, withPlaneValue, type LinkableKey, type PlaneKey } from '../engine/planes';
 import { sortedByAxialStart } from '../engine/trace';
-import type { Id, Optic, Setup, Source } from '../engine/types';
+import type { Id, Optic, Plane, Setup, Source } from '../engine/types';
+import type { ViewMode } from './bench/layout';
 import { formatFull, formatShort, h, numberControl, textControl, type Control } from './controls';
 import { isSource, kindNames, removeElement, updateElement } from './elements';
 import type { ExportTables } from './export';
-import { fieldsFor } from './properties';
+import { fieldsFor, NONE_MESSAGES, planeLabel } from './properties';
 import type { AppState, Store } from './store';
 
 type Item = Source | Optic;
@@ -27,12 +29,25 @@ interface Row {
   refreshers: (() => void)[];
 }
 
+const shortOrNone = (v: number) => (v === Infinity ? 'none' : formatShort(v));
+
+/** "2 / 0": a field's y and x values. */
+const pairText = (item: Item, key: PlaneKey) => `${shortOrNone(planeValue(item, key, 'y') as number)} / ${shortOrNone(planeValue(item, key, 'x') as number)}`;
+
 function partText(item: Item): string {
   if (isSource(item)) return `${item.wavelengthsNm.join(', ')} nm`;
   if (item.kind === 'lens') return item.flipped ? `${item.prescription.partNumber} (flipped)` : item.prescription.partNumber;
-  if (item.kind === 'aperture') return `⌀ ${formatShort(item.diameterMm)} mm`;
+  if (item.kind === 'aperture') return `⌀ ${isLinked(item, 'diameterMm') ? shortOrNone(item.diameterMm) : pairText(item, 'diameterMm')} mm`;
   return '—';
 }
+
+/** The position column's heading in each layout. */
+const POSITION_HEADING: Record<ViewMode, string> = {
+  y: 'y / decentre (mm)',
+  x: 'x / decentre (mm)',
+  stacked: 'Position y / x (mm)',
+  split: 'Position y / x (mm)',
+};
 
 /** The elements table as text, in the table's order, at full precision. */
 export function elementsExport(setup: Setup, warnings: Map<Id, string[]>): ExportTables {
@@ -58,7 +73,13 @@ export interface ElementsTable {
   render(state: AppState, warnings: Map<Id, string[]>): void;
 }
 
-export function createElementsTable(container: HTMLElement, store: Store): ElementsTable {
+/**
+ * The elements table. In a single-plane view its position column edits that plane's value; with both planes
+ * shown it reads "y / x". The ideal lens's f edits both planes while linked, and reads "y / x" once unlinked
+ * unless a single-plane view says which.
+ */
+export function createElementsTable(container: HTMLElement, store: Store, viewMode: () => ViewMode = () => 'y'): ElementsTable {
+  const positionHeading = h('th', { class: 'col-num' }, POSITION_HEADING.y);
   const body = h('tbody');
   const table = h(
     'table',
@@ -75,7 +96,7 @@ export function createElementsTable(container: HTMLElement, store: Store): Eleme
         h('th', { class: 'col-num' }, 'z (mm)'),
         h('th', { class: 'col-gap', title: 'Distance in z from the element in the row above' }, 'Δz (mm)'),
         h('th', { class: 'col-part' }, 'Part / f'),
-        h('th', { class: 'col-num' }, 'y / decentre (mm)'),
+        positionHeading,
         h('th', { class: 'col-remove', 'aria-label': 'Remove' }),
       ),
     ),
@@ -90,6 +111,54 @@ export function createElementsTable(container: HTMLElement, store: Store): Eleme
       (s) => updateElement(s, row.item.id, (item) => ({ ...item, [key]: value }) as Item),
       `Set ${label} of ${row.item.label || kindNames[row.item.kind]}`,
     );
+
+  /** The plane a cell edits now, or null when it shows both planes read-only. */
+  function editPlane(item: Item, key: string, linkable: boolean): Plane | null {
+    if (linkable && isLinked(item, key as LinkableKey)) return 'y';
+    const mode = viewMode();
+    return mode === 'y' || mode === 'x' ? mode : null;
+  }
+
+  function planeCell(row: Row, key: string, unit?: string): HTMLElement {
+    const spec = fieldsFor(row.item).find((f) => f.key === key);
+    if (!spec) return h('td', { class: 'num muted' }, '—');
+    const linkable = spec.plane === 'linkable';
+    const plane = () => editPlane(row.item, key, linkable) ?? 'y';
+    const label = () => (linkable && isLinked(row.item, key as LinkableKey) ? spec.label : planeLabel(spec.label, plane()));
+    const control: Control = numberControl({
+      spec,
+      className: 'cell num',
+      format: formatShort,
+      read: () => planeValue(row.item, key as PlaneKey, plane()) as number,
+      commit: (v) =>
+        store.apply(
+          (s) => updateElement(s, row.item.id, (item) => withPlaneValue(item, key as PlaneKey, plane(), v)),
+          `Set ${label()} of ${row.item.label || kindNames[row.item.kind]}`,
+        ),
+      ...(spec.noneAllowed
+        ? {
+            none: {
+              otherIsNone: () => isLinked(row.item, key as LinkableKey) || planeValue(row.item, key as PlaneKey, plane() === 'y' ? 'x' : 'y') === Infinity,
+              message: NONE_MESSAGES[key]!,
+            },
+          }
+        : {}),
+    });
+    const both = h('span', { class: 'plane-pair' });
+    row.refreshers.push(() => {
+      const shown = editPlane(row.item, key, linkable) !== null;
+      control.input.hidden = !shown;
+      both.hidden = shown;
+      both.textContent = pairText(row.item, key as PlaneKey);
+      control.refresh();
+    });
+    return h(
+      'td',
+      { class: unit ? 'with-unit' : 'num' },
+      h('div', { class: 'cell-wrap' }, control.input, both, unit && h('span', { class: 'unit' }, unit)),
+      control.message,
+    );
+  }
 
   function numberCell(row: Row, key: string, unit?: string): HTMLElement {
     const spec = fieldsFor(row.item).find((f) => f.key === key);
@@ -120,7 +189,7 @@ export function createElementsTable(container: HTMLElement, store: Store): Eleme
     row.refreshers.push(label.refresh);
 
     let part: HTMLElement;
-    if (item.kind === 'ideal') part = numberCell(row, 'focalLengthMm', 'mm');
+    if (item.kind === 'ideal') part = planeCell(row, 'focalLengthMm', 'mm');
     else {
       const text = h('td', { class: 'part' });
       row.refreshers.push(() => {
@@ -143,7 +212,7 @@ export function createElementsTable(container: HTMLElement, store: Store): Eleme
       numberCell(row, 'z'),
       gap,
       part,
-      numberCell(row, isSource(item) ? 'y' : 'decentreMm'),
+      planeCell(row, isSource(item) ? 'y' : 'decentreMm'),
       h('td', { class: 'col-remove' }, remove),
     );
     tr.addEventListener('click', () => store.select(row.item.id));
@@ -154,6 +223,7 @@ export function createElementsTable(container: HTMLElement, store: Store): Eleme
   return {
     render(state, warnings) {
       const { setup, selectedId } = state;
+      positionHeading.textContent = POSITION_HEADING[viewMode()];
       const ordered: Item[] = [...setup.sources, ...sortedByAxialStart(setup.optics)];
       const seen = new Set<Id>();
       let previous: HTMLTableRowElement | null = null;

@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import { createPropertiesPanel, fieldsFor, focalWavelengths, parsePhaseCsv, phaseTermFields } from '../src/ui/properties';
 import { createStore } from '../src/ui/store';
-import type { Aperture, GaussianSource, IdealLens, PointSource, Setup } from '../src/engine/types';
+import type { Aperture, CatalogueLens, GaussianSource, IdealLens, PointSource, Setup } from '../src/engine/types';
+import { catalogue } from '../src/ui/elements';
 
 const ideal: IdealLens = { kind: 'ideal', id: 'l', label: 'L1', z: 0, decentreMm: 0, tiltDeg: 0, focalLengthMm: 100, apertureMm: 25 };
 const aperture: Aperture = { kind: 'aperture', id: 'a', label: 'A1', z: 0, decentreMm: 0, diameterMm: 5 };
@@ -92,6 +93,92 @@ describe('properties panel', () => {
     expect(lens.focalLengthMm).toBe(-50);
     store.undo();
     expect(store.get().setup).toBe(setup);
+  });
+});
+
+describe('properties panel, two planes', () => {
+  const enter = (input: HTMLInputElement, text: string) => {
+    input.value = text;
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new Event('change'));
+  };
+  const mount = (item: Setup['sources'][number] | Setup['optics'][number]) => {
+    const isSrc = item.kind === 'gaussian' || item.kind === 'point' || item.kind === 'collimated';
+    const setup: Setup = { version: 1, sources: isSrc ? [item as GaussianSource] : [], optics: isSrc ? [] : [item as Setup['optics'][number]], glasses: {} };
+    const store = createStore(setup, null);
+    const container = document.createElement('div');
+    const panel = createPropertiesPanel(container, store);
+    store.select(item.id);
+    const render = () => panel.render(store.get(), new Map());
+    store.subscribe(render);
+    render();
+    const input = (label: string) => container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+    const link = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}: x = y"]`)!;
+    return { store, container, setup, input, link };
+  };
+
+  test('link toggle unlinks and relinks as single undo steps', () => {
+    const { store, setup, input, link } = mount(gaussian);
+    expect(link('Waist w₀').getAttribute('aria-pressed')).toBe('true');
+    link('Waist w₀').click();
+    expect(link('Waist w₀').getAttribute('aria-pressed')).toBe('false');
+    enter(input('Waist w₀ x (mm)'), '0.3');
+    expect((store.get().setup.sources[0] as GaussianSource).xPlane).toEqual({ waistRadiusMm: 0.3 });
+    link('Waist w₀').click();
+    const relinked = store.get().setup.sources[0] as GaussianSource;
+    expect(relinked.waistRadiusMm).toBe(0.5);
+    expect(relinked.xPlane).toBeUndefined();
+
+    const steps = [store.get().setup];
+    for (let i = 0; i < 3; i++) {
+      store.undo();
+      steps.push(store.get().setup);
+    }
+    expect((steps[1]!.sources[0] as GaussianSource).xPlane).toEqual({ waistRadiusMm: 0.3 });
+    expect((steps[2]!.sources[0] as GaussianSource).xPlane).toEqual({ waistRadiusMm: 0.5 });
+    expect(steps[3]).toBe(setup);
+  });
+
+  test('none in both planes is refused', () => {
+    const slit: Aperture = { ...aperture, xPlane: { diameterMm: Infinity } };
+    const { store, container, setup, input } = mount(slit);
+    expect(input('Diameter x (mm)').value).toBe('none');
+    enter(input('Diameter y (mm)'), 'none');
+    expect(store.get().setup).toBe(setup);
+    expect(container.querySelector('.field-error:not([hidden])')?.textContent).toBe('Must be finite in at least one plane');
+  });
+
+  test('a linked field refuses none, and relinking onto none is refused', () => {
+    const { store, container, setup, input, link } = mount({ ...ideal, focalLengthMm: Infinity, xPlane: { focalLengthMm: 50 } });
+    link('Focal length').click();
+    expect(store.get().setup).toBe(setup);
+    expect(container.querySelector('.field-error:not([hidden])')?.textContent).toBe('Must have power in at least one plane');
+    enter(input('Focal length y (mm)'), '80');
+    link('Focal length').click();
+    enter(input('Focal length (mm)'), 'none');
+    expect((store.get().setup.optics[0] as IdealLens).focalLengthMm).toBe(80);
+  });
+
+  test('position fields show y and x rows', () => {
+    const { store, input } = mount(ideal);
+    enter(input('Decentre x (mm)'), '1.5');
+    expect((store.get().setup.optics[0] as IdealLens).xPlane).toEqual({ decentreMm: 1.5 });
+    expect(input('Decentre y (mm)').value).toBe('0');
+  });
+
+  test('rotation select rotates a cylindrical lens', () => {
+    const prescription = catalogue.find((p) => p.cylindrical)!;
+    const lens: CatalogueLens = { kind: 'lens', id: 'c', label: 'C1', z: 0, decentreMm: 0, tiltDeg: 0, prescription, flipped: false };
+    const { store, container } = mount(lens);
+    expect(container.textContent).toContain('Cylindrical: curved in y');
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="Rotation"]')!;
+    select.value = '90';
+    select.dispatchEvent(new Event('change'));
+    expect((store.get().setup.optics[0] as CatalogueLens).rotationDeg).toBe(90);
+    expect(container.textContent).toContain('Cylindrical: curved in x');
+    select.value = '0';
+    select.dispatchEvent(new Event('change'));
+    expect('rotationDeg' in store.get().setup.optics[0]!).toBe(false);
   });
 });
 

@@ -1,8 +1,9 @@
 import { lensFocalDistances, type LensFocalDistances } from '../engine/focus';
 import { numberRules, type NumberRule } from '../engine/io';
 import { flipPrescription, lensThickness } from '../engine/lens';
-import type { CatalogueLens, GlassData, Id, LensPrescription, Optic, PhaseTerm, PointSource, Setup, Slm, Source } from '../engine/types';
-import { formatFull, h, numberControl, numberListControl, pickFile, textControl, type Control } from './controls';
+import { curvedPlane, isLinked, LINKABLE_KEYS, planeValue, POSITION_KEYS, relink, unlink, withPlaneValue, type LinkableKey, type PlaneKey } from '../engine/planes';
+import type { CatalogueLens, GlassData, Id, LensPrescription, Optic, PhaseTerm, Plane, Setup, Slm, Source } from '../engine/types';
+import { formatFull, h, numberControl, numberListControl, pickFile, textControl, type Control, type NoneOption } from './controls';
 import { findElement, kindNames, updateElement } from './elements';
 import type { AppState, Store } from './store';
 
@@ -11,14 +12,32 @@ export interface FieldSpec {
   label: string;
   unit: string;
   validate: (v: number) => string | null;
+  /** A size or power that x can share with y ('linkable'), or a position or direction each plane has its own of. */
+  plane?: 'linkable' | 'position';
+  /** Accepts "none" in one plane (no power there, or open there). */
+  noneAllowed?: boolean;
 }
+
+/** Why "none" can't be in both planes, by field. */
+export const NONE_MESSAGES: Record<string, string> = {
+  focalLengthMm: 'Must have power in at least one plane',
+  diameterMm: 'Must be finite in at least one plane',
+};
 
 const DEG = '°';
 const DEFAULT_CONE_DEG = 5;
 
 const ruleCheck = (r: NumberRule) => (v: number) =>
   !Number.isFinite(v) ? 'Must be a finite number' : r.ok(v) ? null : `Must be ${r.expected}`;
-const field = (key: string, label: string, unit: string, r: NumberRule): FieldSpec => ({ key, label, unit, validate: ruleCheck(r) });
+const planeOf = (key: string): FieldSpec['plane'] =>
+  (POSITION_KEYS as readonly string[]).includes(key) ? 'position' : (LINKABLE_KEYS as readonly string[]).includes(key) ? 'linkable' : undefined;
+const field = (key: string, label: string, unit: string, r: NumberRule): FieldSpec => {
+  const plane = planeOf(key);
+  return { key, label, unit, validate: ruleCheck(r), ...(plane ? { plane } : {}), ...(key in NONE_MESSAGES ? { noneAllowed: true } : {}) };
+};
+
+/** A field's label in one plane: "Height y" → "Height x", "Decentre" → "Decentre x". */
+export const planeLabel = (label: string, plane: Plane) => (/ y$/.test(label) ? label.replace(/ y$/, ` ${plane}`) : `${label} ${plane}`);
 
 /** Every numeric property of an element; `wavelengthsNm` is a list, each entry checked by `validate`. */
 export function fieldsFor(item: Source | Optic): FieldSpec[] {
@@ -139,10 +158,15 @@ function fieldRow(label: string, unit: string, control: Control, extra?: Node): 
   );
 }
 
-function shapeOf(item: Item | undefined): string {
+/** What the panel's layout depends on: a change rebuilds it. */
+/** A field's y and x rows, kept side by side on one line of the fields grid. */
+const planeRows = (y: HTMLElement, x: HTMLElement) => h('div', { class: 'plane-rows' }, y, x);
+
+function shapeOf(item: Item | undefined, phasePlane: Plane): string {
   if (!item) return '';
-  const phase = item.kind === 'slm' ? item.phase.map((t) => t.kind).join(',') : '';
-  return `${item.id}|${item.kind}|${phase}`;
+  const phase = item.kind === 'slm' ? (planeValue(item, 'phase', phasePlane) as PhaseTerm[]).map((t) => t.kind).join(',') : '';
+  const unlinked = LINKABLE_KEYS.filter((k) => k in item && !isLinked(item, k)).join(',');
+  return `${item.id}|${item.kind}|${phasePlane}|${phase}|${unlinked}`;
 }
 
 function radius(curvature: number): string {
@@ -180,6 +204,8 @@ export interface PropertiesPanel {
 export function createPropertiesPanel(container: HTMLElement, store: Store): PropertiesPanel {
   let shape: string | null = null;
   let current: Item | undefined;
+  /** Which plane's SLM phase list is shown and edited. */
+  let phasePlane: Plane = 'y';
   let currentSetup: Setup | undefined;
   let refreshers: (() => void)[] = [];
   const warningsBox = h('ul', { class: 'prop-warnings' });
@@ -192,6 +218,64 @@ export function createPropertiesPanel(container: HTMLElement, store: Store): Pro
   const setKey = (key: string, label: string, value: unknown) =>
     update(`Set ${label}`, (item) => ({ ...item, [key]: value }) as Item);
   const read = (key: string) => (current as unknown as Bag)[key];
+  const readIn = (key: string, plane: Plane) => planeValue(current!, key as PlaneKey, plane);
+  const setIn = (key: string, plane: Plane, label: string, value: unknown) =>
+    update(`Set ${label}`, (item) => withPlaneValue(item, key as PlaneKey, plane, value));
+
+  /** A number field in one plane. Linked, the y value is both planes', so "none" there would be none in both. */
+  function planeControl(spec: FieldSpec, plane: Plane, label: string, linked: boolean): Control {
+    const other: Plane = plane === 'y' ? 'x' : 'y';
+    const none: NoneOption | undefined = spec.noneAllowed
+      ? { otherIsNone: () => linked || readIn(spec.key, other) === Infinity, message: NONE_MESSAGES[spec.key]! }
+      : undefined;
+    const control = numberControl({
+      spec: { ...spec, label },
+      read: () => readIn(spec.key, plane) as number,
+      commit: (v) => setIn(spec.key, plane, label, v),
+      ...(none ? { none } : {}),
+    });
+    refreshers.push(control.refresh);
+    return control;
+  }
+
+  /** The `x = y` toggle: off gives x its own value (from y's); on drops it, refusing when y is none. */
+  function linkToggle(spec: FieldSpec): { button: HTMLButtonElement; message: HTMLElement } {
+    const key = spec.key as LinkableKey;
+    const button = h('button', { class: 'toggle link', 'aria-label': `${spec.label}: x = y`, title: 'Use the same value in x as in y' }, 'x = y');
+    const message = h('span', { class: 'field-error', role: 'alert' });
+    message.hidden = true;
+    button.addEventListener('click', () => {
+      if (!current) return;
+      if (isLinked(current, key)) return update(`Unlink ${spec.label}`, (item) => unlink(item, key));
+      if (spec.noneAllowed && readIn(key, 'y') === Infinity) {
+        message.textContent = NONE_MESSAGES[key]!;
+        message.hidden = false;
+        return;
+      }
+      update(`Link ${spec.label}`, (item) => relink(item, key));
+    });
+    refreshers.push(() => button.setAttribute('aria-pressed', String(current !== undefined && isLinked(current, key))));
+    return { button, message };
+  }
+
+  function linkableRows(spec: FieldSpec): HTMLElement[] {
+    const linked = isLinked(current!, spec.key as LinkableKey);
+    const toggle = linkToggle(spec);
+    const row = (plane: Plane, label: string) =>
+      spec.key === 'coneHalfAngleDeg' ? coneRow(spec, plane, label) : fieldRow(label, spec.unit, planeControl(spec, plane, label, linked));
+    if (linked) {
+      const only = row('y', spec.label);
+      only.classList.add('linkable');
+      only.insertBefore(toggle.button, only.querySelector('.unit')!.nextSibling);
+      only.append(toggle.message);
+      return [only];
+    }
+    const [y, x] = (['y', 'x'] as const).map((plane) => row(plane, planeLabel(spec.label, plane)));
+    for (const r of [y!, x!]) r.classList.add('linkable');
+    y!.insertBefore(toggle.button, y!.querySelector('.unit')!.nextSibling);
+    y!.append(toggle.message);
+    return [planeRows(y!, x!)];
+  }
 
   function numericFields(item: Item): HTMLElement {
     const grid = h('div', { class: 'fields' });
@@ -208,8 +292,14 @@ export function createPropertiesPanel(container: HTMLElement, store: Store): Pro
         });
         refreshers.push(control.refresh);
         grid.append(fieldRow(spec.label, spec.unit, control));
-      } else if (spec.key === 'coneHalfAngleDeg') {
-        grid.append(coneRow(spec));
+      } else if (spec.plane === 'linkable') {
+        grid.append(...linkableRows(spec));
+      } else if (spec.plane === 'position') {
+        const [y, x] = (['y', 'x'] as const).map((plane) => {
+          const label = planeLabel(spec.label, plane);
+          return fieldRow(label, spec.unit, planeControl(spec, plane, label, false));
+        });
+        grid.append(planeRows(y!, x!));
       } else {
         const control = numberControl({ spec, read: () => read(spec.key) as number, commit: (v) => setKey(spec.key, spec.label, v) });
         refreshers.push(control.refresh);
@@ -219,22 +309,22 @@ export function createPropertiesPanel(container: HTMLElement, store: Store): Pro
     return grid;
   }
 
-  function coneRow(spec: FieldSpec): HTMLElement {
-    const cone = () => (current as PointSource).coneHalfAngleDeg;
+  function coneRow(spec: FieldSpec, plane: Plane, label: string): HTMLElement {
+    const cone = () => readIn(spec.key, plane) as number | 'fill';
     const control = numberControl({
-      spec,
+      spec: { ...spec, label },
       read: () => (cone() === 'fill' ? Number.NaN : (cone() as number)),
-      commit: (v) => setKey(spec.key, spec.label, v),
+      commit: (v) => setIn(spec.key, plane, label, v),
     });
     const fill = h('input', { type: 'checkbox' });
-    fill.addEventListener('change', () => setKey(spec.key, spec.label, fill.checked ? 'fill' : DEFAULT_CONE_DEG));
+    fill.addEventListener('change', () => setIn(spec.key, plane, label, fill.checked ? 'fill' : DEFAULT_CONE_DEG));
     refreshers.push(() => {
       fill.checked = cone() === 'fill';
       control.input.disabled = fill.checked;
       control.input.placeholder = fill.checked ? 'fill' : '';
       control.refresh();
     });
-    return fieldRow(spec.label, spec.unit, control, h('label', { class: 'check' }, fill, 'fill first optic'));
+    return fieldRow(label, spec.unit, control, h('label', { class: 'check' }, fill, 'fill first optic'));
   }
 
   function lensSection(): HTMLElement {
@@ -254,7 +344,18 @@ export function createPropertiesPanel(container: HTMLElement, store: Store): Pro
     const thickness = h('span', { class: 'num' });
     const hasConic = p.surfaces.some((s) => s.conic !== 0);
     const hasAsphere = p.surfaces.some((s) => s.asphere.length > 0);
+    const rectangular = p.surfaces.some((s) => s.semiDiameterXMm !== undefined && s.semiDiameterXMm !== s.semiDiameterMm);
+    const curved = h('dd', {});
+    const rotation = h('select', { 'aria-label': 'Rotation' }, h('option', { value: '0' }, '0°'), h('option', { value: '90' }, '90°'));
+    rotation.addEventListener('change', () =>
+      update(rotation.value === '90' ? 'Rotate 90°' : 'Rotate 0°', (item) => {
+        const { rotationDeg: _, ...rest } = item as CatalogueLens;
+        return rotation.value === '90' ? { ...rest, rotationDeg: 90 } : rest;
+      }),
+    );
     refreshers.push(() => {
+      curved.textContent = `Cylindrical: curved in ${curvedPlane(lens()) ?? 'y'}`;
+      rotation.value = lens().rotationDeg === 90 ? '90' : '0';
       flip.checked = lens().flipped;
       const shown = lens().flipped ? flipPrescription(lens().prescription) : lens().prescription;
       thickness.textContent = `${formatFull(lensThickness(shown))} mm`;
@@ -291,7 +392,13 @@ export function createPropertiesPanel(container: HTMLElement, store: Store): Pro
             h('td', { class: 'num' }, radius(s.curvature)),
             h('td', { class: 'num' }, formatFull(s.thicknessToNextMm)),
             h('td', {}, s.glassAfter ?? 'air'),
-            h('td', { class: 'num' }, formatFull(2 * s.semiDiameterMm)),
+            h(
+              'td',
+              { class: 'num' },
+              s.semiDiameterXMm !== undefined && s.semiDiameterXMm !== s.semiDiameterMm
+                ? `${formatFull(2 * s.semiDiameterXMm)} × ${formatFull(2 * s.semiDiameterMm)}`
+                : formatFull(2 * s.semiDiameterMm),
+            ),
             hasConic && h('td', { class: 'num' }, formatFull(s.conic)),
             hasAsphere && h('td', { class: 'num' }, s.asphere.length ? `${s.asphere.length} terms` : '—'),
           ),
@@ -310,6 +417,10 @@ export function createPropertiesPanel(container: HTMLElement, store: Store): Pro
         h('dd', {}, sourceNode),
         h('dt', {}, 'Centre thickness'),
         h('dd', {}, thickness),
+        p.cylindrical && h('dt', {}, 'Shape'),
+        p.cylindrical && curved,
+        (p.cylindrical || rectangular) && h('dt', {}, h('label', {}, 'Rotation')),
+        (p.cylindrical || rectangular) && h('dd', {}, rotation, h('span', { class: 'muted' }, ' about the axis')),
       ),
       h('label', { class: 'check flip' }, flip, 'Flip (light meets the last surface first)'),
       h(
@@ -325,14 +436,14 @@ export function createPropertiesPanel(container: HTMLElement, store: Store): Pro
             h('th', { class: 'num' }, 'R (mm)'),
             h('th', { class: 'num' }, 't (mm)'),
             h('th', {}, 'Glass after'),
-            h('th', { class: 'num' }, '⌀ (mm)'),
+            h('th', { class: 'num', title: rectangular ? 'Rectangular: x × y in the lens’s own axes' : undefined }, '⌀ (mm)'),
             hasConic && h('th', { class: 'num' }, 'Conic'),
             hasAsphere && h('th', { class: 'num' }, 'Asphere'),
           ),
         ),
         body,
       ),
-      h('div', { class: 'section-head' }, 'Focal distances'),
+      h('div', { class: 'section-head' }, 'Focal distances', p.cylindrical && h('span', { class: 'muted' }, ' — in the curved plane')),
       h(
         'table',
         { class: 'surfaces focal' },
@@ -355,8 +466,25 @@ export function createPropertiesPanel(container: HTMLElement, store: Store): Pro
   }
 
   function phaseSection(slm: Slm): HTMLElement {
-    const terms = () => (current as Slm).phase;
-    const setTerms = (label: string, next: PhaseTerm[]) => update(label, (item) => ({ ...(item as Slm), phase: next }));
+    const plane = phasePlane;
+    const terms = () => planeValue(current!, 'phase', plane) as PhaseTerm[];
+    const setTerms = (label: string, next: PhaseTerm[]) =>
+      update(plane === 'x' ? `${label} (x)` : label, (item) => withPlaneValue(item, 'phase', plane, next));
+    const shown = planeValue(slm, 'phase', plane) as PhaseTerm[];
+    const follows = plane === 'x' && slm.xPlane?.phase === undefined;
+    const planeSwitch = h(
+      'div',
+      { class: 'segmented phase-plane', role: 'group', 'aria-label': 'Phase terms in plane' },
+      ...(['y', 'x'] as const).map((p) => {
+        const b = h('button', { class: 'toggle', 'aria-pressed': String(p === plane) }, p);
+        b.addEventListener('click', () => {
+          if (phasePlane === p || !current) return;
+          phasePlane = p;
+          render();
+        });
+        return b;
+      }),
+    );
     const termCard = (term: PhaseTerm, index: number) => {
       const remove = h('button', { class: 'icon-btn', title: 'Remove this term', 'aria-label': `Remove ${phaseTermNames[term.kind]} term` }, '×');
       remove.addEventListener('click', () => setTerms('Remove phase term', terms().filter((_, i) => i !== index)));
@@ -422,9 +550,10 @@ export function createPropertiesPanel(container: HTMLElement, store: Store): Pro
     return h(
       'div',
       { class: 'phase' },
-      h('div', { class: 'section-head' }, 'Phase profile φ₀(y)', h('span', { class: 'muted' }, ' — sum of the terms, at λ₀')),
-      slm.phase.length === 0 ? h('p', { class: 'muted empty-terms' }, 'No phase terms: the SLM acts as a plain window.') : null,
-      ...slm.phase.map(termCard),
+      h('div', { class: 'section-head' }, `Phase profile φ₀(${plane})`, h('span', { class: 'muted' }, ' — sum of the terms, at λ₀'), planeSwitch),
+      follows ? h('p', { class: 'muted follows-y' }, "Follows y's lens terms (Fresnel and even polynomial orders)") : null,
+      shown.length === 0 ? h('p', { class: 'muted empty-terms' }, 'No phase terms: the SLM acts as a plain window.') : null,
+      ...shown.map(termCard),
       h(
         'div',
         { class: 'term-actions' },
@@ -455,19 +584,23 @@ export function createPropertiesPanel(container: HTMLElement, store: Store): Pro
     container.replaceChildren(...sections);
   }
 
-  return {
-    render(state, warnings) {
-      current = findElement(state.setup, state.selectedId);
-      currentSetup = state.setup;
-      const nextShape = shapeOf(current);
-      if (nextShape !== shape) {
-        shape = nextShape;
-        build(current);
-      }
-      const messages = current ? (warnings.get(current.id) ?? []) : [];
-      warningsBox.replaceChildren(...messages.map((m) => h('li', {}, m)));
-      warningsBox.hidden = messages.length === 0;
-      for (const refresh of refreshers) refresh();
-    },
-  };
+  let last: { state: AppState; warnings: Map<Id, string[]> } | null = null;
+  function render(state = last!.state, warnings = last!.warnings) {
+    last = { state, warnings };
+    const next = findElement(state.setup, state.selectedId);
+    if (next?.id !== current?.id) phasePlane = 'y';
+    current = next;
+    currentSetup = state.setup;
+    const nextShape = shapeOf(current, phasePlane);
+    if (nextShape !== shape) {
+      shape = nextShape;
+      build(current);
+    }
+    const messages = current ? (warnings.get(current.id) ?? []) : [];
+    warningsBox.replaceChildren(...messages.map((m) => h('li', {}, m)));
+    warningsBox.hidden = messages.length === 0;
+    for (const refresh of refreshers) refresh();
+  }
+
+  return { render: (state, warnings) => render(state, warnings) };
 }

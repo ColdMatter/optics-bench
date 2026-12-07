@@ -436,7 +436,7 @@ export function createApp(root: HTMLElement, store: Store): App {
     h('div', { class: 'app' }, toolbar, bench, elements.section, properties.section, readouts.section, solver.section),
   );
 
-  const table = createElementsTable(elements.body, store);
+  const table = createElementsTable(elements.body, store, () => viewMode);
   const props = createPropertiesPanel(properties.body, store);
 
   // Frame loop
