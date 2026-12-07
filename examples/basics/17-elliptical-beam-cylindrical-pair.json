@@ -65,7 +65,7 @@
     {
       "id": "LJ",
       "label": "LJ",
-      "z": 86,
+      "z": 88.13,
       "decentreMm": 0,
       "tiltDeg": 0,
       "kind": "lens",
@@ -91,7 +91,7 @@
             "conic": 0,
             "asphere": [],
             "semiDiameterMm": 12.7,
-            "semiDiameterXMm": 25.5,
+            "semiDiameterXMm": 14,
             "thicknessToNextMm": 0,
             "glassAfter": null
           }
