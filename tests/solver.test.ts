@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { radiusAt, traceGaussian } from '../src/engine/gaussian';
 import { lookupFor, traceSetup } from '../src/engine/trace';
-import { solve, type Target } from '../src/engine/solver';
+import { solve, type PlaneChoice, type Target } from '../src/engine/solver';
 import type { CatalogueLens, GaussianSource, IdealLens, Setup } from '../src/engine/types';
 
 const source: GaussianSource = {
@@ -79,5 +79,37 @@ describe('lens-position solver', () => {
     expect(run().setup).toEqual(run().setup);
     expect(() => solve(start, [], [{ opticId: 'nope', minZ: 0, maxZ: 1 }])).toThrow('nope');
     expect(() => solve(start, [], [{ opticId: 'a', minZ: 5, maxZ: 1 }])).toThrow();
+  });
+});
+
+describe('two planes', () => {
+  const ellipticalSource: GaussianSource = { ...source, waistRadiusMm: 1.2, xPlane: { waistRadiusMm: 0.4 } };
+  const radiusIn = (z: number, radiusMm: number, plane: PlaneChoice): Target => ({ ...radiusTarget(z, radiusMm), plane } as Target);
+  const cylinder = (id: string, z: number, fx: number): IdealLens => ({ ...ideal(id, z, Infinity), xPlane: { focalLengthMm: fx } });
+
+  test('round at z converges by moving one cylindrical lens', () => {
+    const setup: Setup = { version: 1, sources: [ellipticalSource], optics: [cylinder('a', 30, -25), cylinder('b', 100, 75)], glasses: {} };
+    const before = JSON.stringify(setup);
+    const result = solve(setup, [{ kind: 'round', sourceId: 'g', wavelengthNm: 780, z: 300 }], [{ opticId: 'a', minZ: 10, maxZ: 60 }]);
+    expect(result.converged).toBe(true);
+    expect(Math.abs(result.residuals[0]!)).toBeLessThan(1e-3);
+    expect(JSON.stringify(setup)).toBe(before);
+  });
+
+  test("'both' adds a residual per plane", () => {
+    const setup: Setup = { version: 1, sources: [ellipticalSource], optics: [ideal('a', 50, 100)], glasses: {} };
+    const result = solve(setup, [radiusIn(200, 0.5, 'both')], []);
+    expect(result.residuals).toHaveLength(2);
+    const [y, x] = (['y', 'x'] as const).map((plane) => solve(setup, [radiusIn(200, 0.5, plane)], []).residuals[0]);
+    expect(result.residuals).toEqual([y, x]);
+    expect(y).not.toBe(x);
+  });
+
+  test('blocked in one plane is unevaluable', () => {
+    const slit = { kind: 'aperture' as const, id: 's', label: 's', z: 20, decentreMm: 0, diameterMm: 10, xPlane: { diameterMm: 0.01, decentreMm: 1 } };
+    const setup: Setup = { version: 1, sources: [ellipticalSource], optics: [slit], glasses: {} };
+    const result = solve(setup, [radiusIn(100, 1, 'both')], []);
+    expect(result.residuals[0]).not.toBe(1e3);
+    expect(result.residuals[1]).toBe(1e3);
   });
 });

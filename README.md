@@ -9,17 +9,20 @@ A standalone 2D optics bench simulator that runs in the browser. `npm run build`
 ## What it does
 
 - Places sources (point, collimated, Gaussian) and optics (catalogue lenses, Optotune focus-tunable lenses, ideal thin lenses, SLMs, apertures, screens) on an unfolded optical axis: z along the axis, y off it, light running left to right.
+- Models two planes on that axis: the vertical y–z plane (the side view) and the horizontal x–z plane (the top view). Elements and their z positions are shared; sizes, powers and positions can differ between the planes. That covers elliptical and astigmatic Gaussian beams, cylindrical lenses (Thorlabs LJ, LK, ACY and AYL, or a `.zmx` file), ideal lenses with power in one plane, slits and rectangular apertures. Each plane is traced on its own as an ordinary meridional trace, which is exact as long as its rays stay in that plane.
 - Traces real lenses surface by surface with Snell's law and the glass index at each wavelength, so chromatic and off-axis aberrations come from the physics. Ideal lenses are achromatic.
 - Propagates Gaussian beams through the paraxial (ABCD) behaviour of the real surfaces and draws the ±w(z) envelope.
 - Treats an SLM as a 1D phase profile that bends each ray by the local phase gradient.
 - Reads out paraxial and best focus per wavelength, the focal shift between wavelengths, Gaussian waists and screen spot statistics.
+- Reads out both planes once they differ for a source: a y and an x column per wavelength, with a row that exists in one plane only (a waist after a lens with power in x alone, say) showing "—" in the other. Under **Both planes**, a Gaussian beam gets where it is round (w_x = w_y), or "never", and its ellipticity w_min/w_max at each screen. A point or collimated source gets its astigmatic focus difference z_x − z_y, shown only when the source is on axis in both planes and nothing in its path is decentred or tilted.
 - Gives the magnification from every upstream source to each screen, per wavelength. For a point source it is dy′/dy of the spot centroid: how far the spot on the screen moves per mm the source moves, signed, so negative means inverted. It works on axis, includes aberrations and distortion, and is the usual imaging magnification at an image plane. Because it follows the centroid of the traced rays, an aberrated spot's M depends on the cone the source launches. Point sources also get the object-side RMS, the spot's RMS divided by |M|: its blur referred back to the object, ignoring diffraction. For a collimated source it is the signed separation of the two edge rays on the screen over the launch width (the beam expansion; it reads "edge ray blocked" if either is clipped). For a Gaussian source it is w at the screen over w at the source.
 - Shows a selected lens's effective focal length and front and back working distances at every source wavelength (the d line, 587.6 nm, if there are no sources), both paraxial and as the best focus with the clear aperture filled, in the lens's current orientation. Front is from the first vertex back to the point imaged to infinity; back is from the last vertex to the focus of collimated light.
-- Solves for lens positions that meet Gaussian beam-size targets.
+- Solves for lens positions that meet Gaussian beam-size targets, in the y plane, the x plane or both, including **Round at z** (w_x = w_y at a given z).
 
 It does not do:
 
-- **Skew rays.** Tracing is meridional only. For off-axis sources it shows the tangential behaviour, and the readouts say so. Sagittal focus and astigmatism are not computed.
+- **Skew rays.** Each plane is traced meridionally, on its own. For a source off axis in a plane, that plane shows the tangential behaviour, and the readouts say so. Sagittal focus and the astigmatism of an off-axis point are still not computed; the two planes' z_x − z_y is shown only on axis.
+- **Tilt in x, and rotation other than 0° or 90°.** Tilt is about the x axis only, so it acts in the y plane; the x plane ignores it. Tilting a lens in y also shifts its focus slightly in x (about f·θ²/(2n) for a thin lens: 0.1 mm at 3° and 1 mm at 10° for f = 100 mm), which isn't modelled. A lens can be rotated about the axis by 0° or 90° only, there are no true toroids (curved in both planes), and a Gaussian beam's ellipse stays aligned with x and y (no twisted beams).
 - **Wave optics.** No interference, diffraction patterns or multi-spot SLM holograms.
 - **Folded geometry.** No mirrors, beamsplitters or a top-down breadboard view.
 - **Non-sequential effects** (ghosts, back-reflections), polarisation, coatings, transmission losses or tolerancing.
@@ -36,7 +39,7 @@ Use the [hosted copy](https://coldmatter.github.io/optics-bench/), which is rebu
 
 - **Export image ▸ SVG** saves the bench as a vector image, framed as it is on screen (pan, zoom or **Fit** first), with rays and Gaussian beams as the **Show** toggles have them. It is always in the light theme on white, without the hover line or selection highlight. SVG stays sharp at any size and opens in Inkscape or Illustrator for editing; it is the one to use for papers and posters.
 - **Export image ▸ PNG** saves the same picture at three times the on-screen resolution, for slides and chat.
-- **Export tables** saves the elements table or the readouts as CSV, named after the setup file. Elements are at full precision; readouts are as displayed, units included, with one block per source and rows under a screen named "Screen: quantity".
+- **Export tables** saves the elements table or the readouts as CSV, named after the setup file. Elements are at full precision; readouts are as displayed, units included, with one block per source and rows under a screen named "Screen: quantity". When a source's planes differ, its columns are headed "780 nm y", "780 nm x", and a **Both planes** value sits in the first of its two columns.
 - **Copy**, in the Elements and Readouts headers, copies the same tables to the clipboard as Markdown.
 
 ## Controls
@@ -47,20 +50,31 @@ Use the [hosted copy](https://coldmatter.github.io/optics-bench/), which is rebu
 | Shift + wheel | Zoom y only |
 | Drag empty space | Pan |
 | Drag an element | Move it along z (hold Shift as well to snap to whole mm) |
-| Alt + drag an element | Move its y / decentre |
+| Alt + drag an element | Move its y / decentre, in the plane you grab it in |
 | Click | Select (empty space clears the selection) |
 | Shift + click another element | Add a dimension arrow from the selected element to it, labelled with the distance in z between their `z` values (vertex to vertex for lenses). Arrows are saved with the setup and follow the elements as they move |
 | Click an arrow or its label, then Delete | Remove that arrow (deleting an element also removes its arrows) |
 | Double-click empty space, or **Fit** | Fit everything in view |
-| Hover | Shows z, y and w(z) of each Gaussian beam at the cursor |
+| Hover | Shows z, y and w(z) of each Gaussian beam at the cursor (w_y and w_x once the planes differ) |
 | Delete | Remove the selected element or arrow |
 | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y | Undo / redo (⌘ on a Mac) |
 
+**View** in the toolbar picks how the bench shows the two planes. A setup models the vertical (y) and horizontal (x) planes; until something differs between them (an elliptical beam, a cylindrical lens, a slit, anything decentred in x), both look the same.
+
+- **Side · y**: the side view, the y plane, as the app has always drawn it.
+- **Top · x**: the top view, the x plane.
+- **Stacked**: the side view above the top view, on one z axis.
+- **Split**: the y plane above the axis and the x plane below it, mirrored, so a beam's two widths sit face to face. It draws beams only, not rays.
+
+In a single-plane view the other plane's beams are drawn as dashed outlines. The choice is remembered.
+
 Every value can also be typed into the elements table or the properties panel. Editing in one place updates the others. The table's **Δz** column gives each element's distance in z from the row above it.
+
+A size or power (a waist, M², a focal length, an aperture or diameter, a beam width or cone) is one value for both planes until you turn off its **x = y** toggle in the properties panel; then it has a y and an x value, and turning the toggle back on takes y's. Once unlinked, an ideal lens's focal length or an aperture's diameter can be `none` in one plane: no power there (an ideal cylindrical lens) or open there (a slit). Positions and directions (height, angle, decentre) always have a y and an x row, x being 0 unless set. A cylindrical lens shows the plane it is curved in and a 0°/90° rotation about the axis. An SLM's **y | x** switch picks which plane's phase terms you edit; until you edit them, x follows y's lens terms (Fresnel and even polynomial orders). The table's position column, and an ideal lens's f, edit the plane on view in **Side · y** or **Top · x**, and read "y / x" in **Stacked** and **Split**.
 
 ## Importing a lens
 
-**Add optic ▸ Catalogue lens…** opens the bundled catalogue, which you can filter by vendor and search by part number or focal length. **Add** inserts the lens after the selected element. For a part that isn't bundled, use **Import .zmx…** and pick the vendor's Zemax file. A file the tracer can't represent (coordinate breaks, mirrors, surface types such as toroidal) is rejected with a message naming the surface. Inch units and UTF-16 files are read normally, and curvature pickup solves are applied. If the file names a glass that isn't bundled, pick a substitute from the bundled glasses or type a constant index. The choice is saved with the setup.
+**Add optic ▸ Catalogue lens…** opens the bundled catalogue, which you can filter by vendor and search by part number or focal length. **Add** inserts the lens after the selected element. For a part that isn't bundled, use **Import .zmx…** and pick the vendor's Zemax file. Cylindrical lenses (Zemax's toroidal surfaces that are flat in x) import as cylinders, with a rectangular aperture where the file gives one. A file the tracer can't represent (coordinate breaks, mirrors, true toroids curved in both planes, surface types such as odd asphere) is rejected with a message naming the surface. Inch units and UTF-16 files are read normally, and curvature pickup solves are applied. If the file names a glass that isn't bundled, pick a substitute from the bundled glasses or type a constant index. The choice is saved with the setup.
 
 ### Focus-tunable lenses (Optotune)
 
@@ -84,7 +98,7 @@ Optotune's D263T data covers 436 to 656 nm; outside that its index is extrapolat
 
 In Chrome or Edge, an imported lens is also kept in a **local catalogue**: a JSON file of your own, such as `my-lenses.json`, that the app reads and writes in place. The first import offers **Open file…** or **New file…** to choose it. Put it in a synced folder to share it between computers. From then on its lenses appear at the top of the catalogue list, tagged **Local**, with any glass substitutes you chose, and **✕** removes one from the file. Re-importing a part replaces its entry. The app remembers the file; after a browser restart, **Reconnect** grants access again. Firefox and Safari can't write local files, so there an import goes only into the setup.
 
-A local catalogue file is `{ "version": 1, "lenses": [ { "prescription": …, "substitutions": { "<glass>": { "kind": "bundled", "name": "N-SF6" } | { "kind": "index", "index": 1.72 } } } ] }`, with `prescription` as in the save file format below.
+A local catalogue file is `{ "version": 1, "lenses": [ { "prescription": …, "substitutions": { "<glass>": { "kind": "bundled", "name": "N-SF6" } | { "kind": "index", "index": 1.72 } } } ] }`, with `prescription` as in the save file format below. `version` is `2` when the file holds a cylindrical lens or one with a rectangular aperture (`semiDiameterXMm`), so that older builds refuse it rather than read the lens as round.
 
 ## Examples
 
@@ -120,7 +134,7 @@ best.plot(z_end=450)
 best.save("best.json")
 ```
 
-A `Setup` is immutable: `replace(id, **fields)` returns a changed copy, and `scan` is a loop over `replace`. Sources and optics are addressed by id, and fields and readouts use the file's names and units (camelCase; mm, nm, degrees). `setup["L2"]` is a copy of one element and `setup.ids` lists them. Readouts take `wavelength_nm` when a source has more than one wavelength:
+A `Setup` is immutable: `replace(id, **fields)` returns a changed copy, and `scan` is a loop over `replace`. Sources and optics are addressed by id, and fields and readouts use the file's names and units (camelCase; mm, nm, degrees). `setup["L2"]` is a copy of one element and `setup.ids` lists them. Readouts take `wavelength_nm` when a source has more than one wavelength, and `plane="x"` for the top view (the default, `"y"`, is the side view). `replace` also sets the x-plane fields an element doesn't yet carry (`x`, `angleXDeg`, `decentreXMm`, `phaseX`, a lens's `rotationDeg`), and a size or power takes `{"x": …, "y": …}`:
 
 | Method | Gives |
 | --- | --- |
@@ -129,9 +143,10 @@ A `Setup` is immutable: `replace(id, **fields)` returns a changed copy, and `sca
 | `focus(source)` | Paraxial and best focus after the last optic of a point or collimated source |
 | `focus_shift(source, min_nm, max_nm, steps)` | Paraxial focus against wavelength |
 | `screen_spot(source, screen)`, `magnification(source, screen)` | Ray heights, centroid and RMS on a screen; magnification there |
+| `round_at(source)`, `round_stretches(source)` | Where a Gaussian beam is round (its x and y radii equal): the z where they cross or touch, and the `(start, end)` of each stretch where they stay equal (a round beam is one stretch, its whole length); empty if it never is |
 | `warnings()` | The bench's warnings |
-| `solve(targets, variables)` | The app's solver: the solved setup and its residuals. Targets and variables as in `src/engine/solver.ts` |
-| `plot(ax=None, z_end=None)` | The bench in Matplotlib: optics, rays and Gaussian envelopes |
+| `solve(targets, variables)` | The app's solver: the solved setup and its residuals. Targets and variables as in `src/engine/solver.ts`, including a target's `plane` (`"x"`, `"y"` or `"both"`) and the `round` kind |
+| `plot(ax=None, z_end=None, plane="y")` | The bench in Matplotlib, in one plane: optics, rays and Gaussian envelopes |
 
 Each call validates and traces the setup afresh, about 2 ms a scan point. Tests: `cd python && uv run pytest`.
 
@@ -170,7 +185,7 @@ npm run lenses              # download into scripts/vendor-cache/, then rebuild
 npm run lenses -- --offline # rebuild from the cache
 ```
 
-`src/data/thorlabs-catalogue.json` holds the rest of Thorlabs' [complete Zemax catalogue](https://www.thorlabs.com/software-pages/zemax?tabName=Zemax%20Catalog): one zip holding a Zemax `.ZMF` lens catalogue. The `.ZMF` obfuscates each lens's `.zmx` text; `scripts/lib/zmf.mjs` decodes it with the scheme open-source readers use. Each lens's part number comes from its catalogue record, and its design wavelength from its `.zmx`. Parts already in `lenses.json` are left to it, because the `.ZMF` lacks some of them and has older prescriptions for others. Lenses the tracer can't represent are left out: cylindrical (toroidal) lenses, axicons (odd asphere), GRIN lenses, and those using a material missing from `glasses.json` (mostly moulding glasses such as `D-ZK3M`, plus `B270`, infrared `BAF2` and a few others). To regenerate it:
+`src/data/thorlabs-catalogue.json` holds the rest of Thorlabs' [complete Zemax catalogue](https://www.thorlabs.com/software-pages/zemax?tabName=Zemax%20Catalog): one zip holding a Zemax `.ZMF` lens catalogue. The `.ZMF` obfuscates each lens's `.zmx` text; `scripts/lib/zmf.mjs` decodes it with the scheme open-source readers use. Each lens's part number comes from its catalogue record, and its design wavelength from its `.zmx`. Parts already in `lenses.json` are left to it, because the `.ZMF` lacks some of them and has older prescriptions for others. It includes Thorlabs' cylindrical lenses (LJ, LK, ACY and AYL, from Zemax toroidal surfaces), listed with their width × height where they are rectangular; the build writes Thorlabs' focal length for each to `tests/fixtures/thorlabs-cylindrical-efl.json`, and `npm test` checks the tracer's paraxial focal length against it to 1 %. Lenses the tracer can't represent are left out: axicons (odd asphere), GRIN lenses, and those using a material missing from `glasses.json` (mostly moulding glasses such as `D-ZK3M`, plus `B270`, infrared `BAF2` and a few others). To regenerate it:
 
 ```
 npm run catalogue              # download the zip into scripts/vendor-cache/, then rebuild
@@ -199,11 +214,11 @@ The shared catalogue has no room for glass substitutes. A glass you replaced wit
 
 ## Save file format
 
-A setup is a JSON file written by `serialiseSetup` and read by `parseSetup` (`src/engine/io.ts`). Lengths are in mm, wavelengths in nm and angles in degrees. Every number must be finite. `version` is `1`, or `2` when the file has `measurements`, so that older builds refuse it rather than silently drop the arrows; a file with a higher version is rejected as made by a newer version. Errors name the offending path, e.g. `optics[2].focalLengthMm: expected a non-zero number`. Ids must be unique across `sources`, `optics` and `measurements` together.
+A setup is a JSON file written by `serialiseSetup` and read by `parseSetup` (`src/engine/io.ts`). Lengths are in mm, wavelengths in nm and angles in degrees. Every number must be finite, except where `null` means none (below). `version` is the lowest that holds the setup: `1`, `2` when the file has `measurements`, or `3` when it uses the x plane (below), so that older builds refuse a file rather than silently drop what they can't read; a file with a higher version is rejected as made by a newer version. Errors name the offending path, e.g. `optics[2].focalLengthMm: expected a non-zero number`. Ids must be unique across `sources`, `optics` and `measurements` together.
 
 | Field | Contents |
 | --- | --- |
-| `version` | `1`, or `2` with `measurements` |
+| `version` | `1`, `2` with `measurements`, or `3` with anything in the x plane |
 | `sources[]` | `kind` (`point`, `collimated`, `gaussian`), `id`, `label`, `z`, `y` (mm), `wavelengthsNm` (non-empty, each > 0). `point`: `coneHalfAngleDeg` (`"fill"` or 0 to 90 exclusive), `rayCount` (integer ≥ 1). `collimated`: `widthMm` (≥ 0), `angleDeg`, `rayCount`. `gaussian`: `angleDeg`, `waistRadiusMm` (> 0), `waistZ` (mm), `m2` (≥ 1). |
 | `optics[]` | Common: `kind`, `id`, `label`, `z` (mm; first vertex of a lens). Lens, ideal lens and SLM also have `decentreMm` and `tiltDeg` (\|tilt\| < 90). |
 | `optics[]` lens | `kind: "lens"`, `flipped` (boolean), `prescription`: `partNumber` (non-empty), `vendor`, `source` (`zmx` or `drawing`), `sourceRef`, `surfaces[]` (at least 2), and optionally `designWavelengthNm` (> 0), the primary wavelength of its Zemax file. Optionally `tuning` for a focus-tunable lens: `surface` (index of the adaptive surface in `surfaces`, unflipped order), `curvatureRange` (`[min, max]` in 1/mm, min < max), and optionally `linked` (`[{ surface, scale }]`, surfaces whose curvature is `scale` × the adaptive one's); the adaptive surface's `curvature` is the current setting. Older builds ignore `tuning` and open the lens as fixed at that curvature. |
@@ -212,6 +227,8 @@ A setup is a JSON file written by `serialiseSetup` and read by `parseSetup` (`sr
 | `optics[]` SLM | `kind: "slm"`, `apertureMm`, `pixelPitchUm`, `designWavelengthNm` (all > 0), `phase[]` of terms: `fresnel` (`focalLengthMm`, non-zero), `blaze` (`angleDeg`), `polynomial` (`coefficientsRad`, Σ a_k (y/R)^k for k = 1…, R = aperture/2), `table` (`yMm` strictly increasing, `phaseRad` of the same length, at least 2 points). |
 | `optics[]` aperture | `kind: "aperture"`, `decentreMm`, `diameterMm` (> 0). |
 | `optics[]` screen | `kind: "screen"` (no further fields). |
+| x plane (version 3) | The fields above are the y plane (the side view). **Sizes and powers** — `coneHalfAngleDeg`, `widthMm`, `waistRadiusMm`, `waistZ`, `m2`, `focalLengthMm`, `apertureMm`, `diameterMm` — are either one value for both planes or `{ "x": …, "y": … }`, each checked like the single value. `focalLengthMm` and `diameterMm` may be `null` in one plane, meaning no power or open there (an ideal cylindrical lens, a slit), but not in both. **Positions and directions** have a separate optional x field, 0 when absent: `x` (a source's height in x), `angleXDeg`, `decentreXMm`. An SLM may have `phaseX`, its terms in x; without it x has the Fresnel terms and even polynomial orders of `phase`. `tiltDeg` is in y only. A lens may have `rotationDeg` (`90`, or absent for 0) about the axis, swapping its local x and y. |
+| cylindrical lens | `prescription.cylindrical: true`: curved in the lens's local y as `surfaces[]` says, flat in its local x. A surface may have `semiDiameterXMm` (> 0), its half-width in local x for a rectangular part; `semiDiameterMm` is then the local-y half-width. |
 | `measurements[]` | Optional. Dimension arrows on the bench: `id`, `a` and `b` (ids of two different sources or optics). The distance is \|z<sub>b</sub> − z<sub>a</sub>\|, so it isn't stored. |
 | `glasses` | Map from glass name to `{ name, formula (1, 2, 3 or "constant" — refractiveindex.info formula number), coefficients (non-empty, wavelengths in µm), rangeUm: [min, max] }`. Lenses refer to these, or to the bundled glasses, by name. |
 

@@ -1,0 +1,151 @@
+{
+  "version": 3,
+  "glasses": {},
+  "sources": [
+    {
+      "id": "diode",
+      "label": "Diode",
+      "z": -5,
+      "y": 0,
+      "wavelengthsNm": [
+        780
+      ],
+      "kind": "gaussian",
+      "angleDeg": 0,
+      "waistRadiusMm": {
+        "x": 0.4,
+        "y": 1.2
+      },
+      "waistZ": {
+        "x": -5,
+        "y": 0
+      },
+      "m2": 1
+    }
+  ],
+  "optics": [
+    {
+      "id": "LK",
+      "label": "LK",
+      "z": 40,
+      "decentreMm": 0,
+      "tiltDeg": 0,
+      "kind": "lens",
+      "prescription": {
+        "designWavelengthNm": 587.6,
+        "cylindrical": true,
+        "partNumber": "LK1900L1-B",
+        "vendor": "Thorlabs",
+        "source": "zmx",
+        "sourceRef": "https://www.thorlabs.com/item/LK1900L1-B",
+        "surfaces": [
+          {
+            "curvature": -0.076219512195122,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 8,
+            "semiDiameterXMm": 9,
+            "thicknessToNextMm": 2,
+            "glassAfter": "N-BK7"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 8,
+            "semiDiameterXMm": 9,
+            "thicknessToNextMm": 0,
+            "glassAfter": null
+          }
+        ]
+      },
+      "flipped": false,
+      "rotationDeg": 90
+    },
+    {
+      "id": "LJ",
+      "label": "LJ",
+      "z": 88.13,
+      "decentreMm": 0,
+      "tiltDeg": 0,
+      "kind": "lens",
+      "prescription": {
+        "designWavelengthNm": 587.6,
+        "cylindrical": true,
+        "partNumber": "LJ1054L1-B",
+        "vendor": "Thorlabs",
+        "source": "zmx",
+        "sourceRef": "https://www.thorlabs.com/item/LJ1054L1-B",
+        "surfaces": [
+          {
+            "curvature": 0.0255950857435372,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 12.7,
+            "semiDiameterXMm": 14,
+            "thicknessToNextMm": 5.12,
+            "glassAfter": "N-BK7"
+          },
+          {
+            "curvature": 0,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 12.7,
+            "semiDiameterXMm": 14,
+            "thicknessToNextMm": 0,
+            "glassAfter": null
+          }
+        ]
+      },
+      "flipped": true,
+      "rotationDeg": 90
+    },
+    {
+      "id": "L3",
+      "label": "L3",
+      "z": 200,
+      "decentreMm": 0,
+      "tiltDeg": 0,
+      "kind": "lens",
+      "prescription": {
+        "partNumber": "AC254-100-B",
+        "vendor": "Thorlabs",
+        "source": "zmx",
+        "sourceRef": "https://media.thorlabs.com/globalassets/items/a/ac/ac2/ac254-100-b/7409-s03.zmx?v=0116101924",
+        "surfaces": [
+          {
+            "curvature": 0.01499700059988,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 12.7,
+            "thicknessToNextMm": 4,
+            "glassAfter": "N-LAK22"
+          },
+          {
+            "curvature": -0.0186219739292365,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 12.7,
+            "thicknessToNextMm": 1.5,
+            "glassAfter": "N-SF6HT"
+          },
+          {
+            "curvature": -0.0038549015072665,
+            "conic": 0,
+            "asphere": [],
+            "semiDiameterMm": 12.7,
+            "thicknessToNextMm": 0,
+            "glassAfter": null
+          }
+        ]
+      },
+      "flipped": false
+    },
+    {
+      "kind": "screen",
+      "id": "focus",
+      "label": "Focus",
+      "z": 302.6
+    }
+  ]
+}

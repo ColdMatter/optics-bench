@@ -1,6 +1,17 @@
 import { entryPlanePoint, fromLocal, lensAbcd, lensThickness, toLocal, traceLens, type InteractionResult } from './lens';
+import { isFlattened } from './planes';
 import { slmAbcd, slmHitHeight, traceSlm } from './slm';
 import type { Abcd, GlassLookup, Optic, Ray } from './types';
+
+/**
+ * Whether the optic focuses, so a waist is worth recording after it: not an aperture or screen, an ideal lens
+ * with no power in this plane, or a cylindrical lens a projection flattened. Any other lens counts, as it always has.
+ */
+export function hasPower(o: Optic): boolean {
+  if (o.kind === 'ideal') return Number.isFinite(o.focalLengthMm);
+  if (o.kind === 'lens') return !isFlattened(o.prescription);
+  return o.kind === 'slm';
+}
 
 /** Axial [start, end] of an element, ignoring tilt. */
 export function opticExtent(o: Optic): [number, number] {

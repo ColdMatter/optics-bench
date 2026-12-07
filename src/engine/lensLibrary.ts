@@ -1,4 +1,4 @@
-import { readPrescription, SetupFormatError } from './io';
+import { prescriptionHasTwoPlanes, readPrescription, SetupFormatError } from './io';
 import type { LensPrescription } from './types';
 
 /** What an unknown glass was replaced with when its lens was imported. */
@@ -10,7 +10,10 @@ export interface LocalLensEntry {
   substitutions: Record<string, GlassChoice>;
 }
 
-/** A local lens catalogue file (`my-lenses.json`). */
+/**
+ * A local lens catalogue file (`my-lenses.json`). In memory always 1; `serialiseLensFile` writes 2 when it
+ * holds a cylindrical or rectangular lens, so older builds refuse the file rather than read the lens as round.
+ */
 export interface LocalLensFile {
   version: 1;
   lenses: LocalLensEntry[];
@@ -46,9 +49,9 @@ export function parseLensFile(text: string): LocalLensFile {
     throw new SetupFormatError(`not JSON (${(e as Error).message})`);
   }
   if (!isObj(doc)) return fail('document', 'expected an object');
-  if (doc.version !== 1) {
-    if (typeof doc.version === 'number' && doc.version > 1) throw new SetupFormatError('made by a newer version of the app');
-    return fail('version', 'expected 1');
+  if (doc.version !== 1 && doc.version !== 2) {
+    if (typeof doc.version === 'number' && doc.version > 2) throw new SetupFormatError('made by a newer version of the app');
+    return fail('version', 'expected 1 or 2');
   }
   if (!Array.isArray(doc.lenses)) return fail('lenses', 'expected an array');
   return {
@@ -67,7 +70,8 @@ export function parseLensFile(text: string): LocalLensFile {
 }
 
 export function serialiseLensFile(file: LocalLensFile): string {
-  return JSON.stringify(file, null, 2) + '\n';
+  const version = file.lenses.some((l) => prescriptionHasTwoPlanes(l.prescription)) ? 2 : 1;
+  return JSON.stringify({ ...file, version }, null, 2) + '\n';
 }
 
 /** The file with `entry` added, replacing any lens with the same part number in place. */

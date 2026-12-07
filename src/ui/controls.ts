@@ -106,20 +106,31 @@ function textInput(className: string, numeric: boolean): HTMLInputElement {
   });
 }
 
+/** Accepting "none" (no power, or open, in this plane), stored as Infinity; refused with `message` when the other plane is none too. */
+export interface NoneOption {
+  otherIsNone: () => boolean;
+  message: string;
+}
+
 export function numberControl(opts: {
   spec: FieldSpec;
   read: () => number;
   commit: (v: number) => void;
   format?: (v: number) => string;
   className?: string;
+  none?: NoneOption;
 }): Control {
   const input = textInput(opts.className ?? 'num', true);
   input.setAttribute('aria-label', opts.spec.unit ? `${opts.spec.label} (${opts.spec.unit})` : opts.spec.label);
+  const format = opts.format ?? formatFull;
   return editable<number>(input, {
     read: opts.read,
-    format: opts.format ?? formatFull,
+    format: opts.none ? (v) => (v === Infinity ? 'none' : format(v)) : format,
     same: (a, b) => a === b,
     parse(text) {
+      if (opts.none && text.trim().toLowerCase() === 'none') {
+        return opts.none.otherIsNone() ? { error: opts.none.message } : { value: Infinity };
+      }
       const n = parseNumberText(text);
       if (n === null) return { error: 'Enter a number' };
       const error = opts.spec.validate(n);

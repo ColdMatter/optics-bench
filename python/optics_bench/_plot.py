@@ -25,18 +25,21 @@ def _label_rows(centres: list[float], span: float) -> list[int]:
     return rows
 
 
-def plot(setup, ax=None, *, rays, beams, labels, z_end):
+def plot(setup, ax=None, *, rays, beams, labels, z_end, plane="y"):
     import matplotlib.pyplot as plt
     from matplotlib.patches import Rectangle
 
     if ax is None:
         _, ax = plt.subplots(figsize=(10, 4))
-    drawing = setup._call("drawing", z_end)
+    drawing = setup._call("drawing", z_end, plane)
 
     for o in drawing["optics"]:
         z0, z1, half, centre = o["zStart"], o["zEnd"], o["halfHeightMm"], o["centreMm"]
         if o["kind"] == "lens":
             ax.add_patch(Rectangle((z0, centre - half), z1 - z0, 2 * half, color="0.75", zorder=1))
+        elif o["kind"] == "aperture" and half is None:
+            # Open in this plane (a slit seen along its length; its infinite width arrives as null): a short tick.
+            ax.plot([z0], [centre], marker="|", markersize=12, mew=1.25, color="0.2", zorder=3)
         elif o["kind"] == "aperture":
             for edge, end in ((centre + half, centre + 2 * half), (centre - half, centre - 2 * half)):
                 ax.plot([z0, z0], [edge, end], color="0.2", lw=2.5, zorder=3)
@@ -76,5 +79,5 @@ def plot(setup, ax=None, *, rays, beams, labels, z_end):
             )
 
     ax.set_xlabel("z (mm)")
-    ax.set_ylabel("y (mm)")
+    ax.set_ylabel(f"{plane} (mm)")
     return ax

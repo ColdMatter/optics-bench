@@ -1,5 +1,5 @@
 import { cadd, cdiv, cmul, type Complex } from './complex';
-import { localHitHeight, opticAbcd, opticExtent } from './optic';
+import { hasPower, localHitHeight, opticAbcd, opticExtent } from './optic';
 import { launchRays, sortedByAxialStart, traceRayCollecting } from './trace';
 import type {
   GaussianSegment,
@@ -45,8 +45,6 @@ function clearApertureMm(o: Optic): number {
       return Infinity;
   }
 }
-
-const hasPower = (o: Optic) => o.kind === 'lens' || o.kind === 'ideal' || o.kind === 'slm';
 
 export function traceGaussian(
   source: GaussianSource,
@@ -131,4 +129,89 @@ export function traceGaussians(setup: Setup, endZ: number): GaussianTrace[] {
       ? source.wavelengthsNm.map((nm) => traceGaussian(source, setup.optics, nm, glasses, endZ))
       : [],
   );
+}
+
+// Within a segment, w²(z) = (λ_eff/(π b))·((z + c)² + b²), with b = Im q and c = Re q₀ − z₀.
+function widthSquaredCoefficients(trace: GaussianTrace, s: GaussianTrace['segments'][number]): [number, number, number] {
+  const k = effectiveWavelengthMm(trace.wavelengthNm, trace.m2) / (Math.PI * s.qStart.im);
+  const c = s.qStart.re - s.zStart;
+  return [k, 2 * k * c, k * (c * c + s.qStart.im * s.qStart.im)];
+}
+
+/** Where a beam is round: isolated z, stretches where w_x = w_y throughout, and whether that is all of it. */
+export interface RoundRegions {
+  /** Ascending z of isolated crossings (or touches) of w_x and w_y. */
+  points: number[];
+  /** Ascending, merged [start, end] stretches where the two widths are equal throughout. */
+  stretches: [number, number][];
+  /** The beam is round everywhere both planes' traces cover. */
+  everywhere: boolean;
+}
+
+/** Where the beam is round (w_x = w_y), inside the stretches both traces cover. */
+export function roundRegions(y: GaussianTrace, x: GaussianTrace): RoundRegions {
+  const points: number[] = [];
+  const stretches: [number, number][] = [];
+  for (const sy of y.segments) {
+    for (const sx of x.segments) {
+      const lo = Math.max(sy.zStart, sx.zStart);
+      const hi = Math.min(sy.zEnd, sx.zEnd);
+      if (!(lo <= hi)) continue;
+      const cy = widthSquaredCoefficients(y, sy);
+      const cx = widthSquaredCoefficients(x, sx);
+      const [a, b, c] = [cx[0] - cy[0], cx[1] - cy[1], cx[2] - cy[2]];
+      // Scale of the terms over this stretch, to judge "equal throughout" and "not quadratic" relatively.
+      const zScale = Math.max(Math.abs(lo), Math.abs(hi), 1);
+      const size = Math.max(...cy.map((v, i) => Math.abs(v) * zScale ** (2 - i)));
+      const tol = 1e-12 * size;
+      const inside = (z: number) => z >= lo - 1e-9 && z <= hi + 1e-9;
+      if (Math.abs(a) * zScale ** 2 <= tol && Math.abs(b) * zScale <= tol) {
+        if (Math.abs(c) > tol) continue;
+        const last = stretches[stretches.length - 1];
+        if (last && lo <= last[1] + 1e-9) last[1] = Math.max(last[1], hi);
+        else stretches.push([lo, hi]);
+        continue;
+      }
+      let found: number[];
+      if (Math.abs(a) * zScale ** 2 <= tol) found = [-c / b];
+      else {
+        const disc = b * b - 4 * a * c;
+        // A beam that is round only where the widths touch (at a shared waist, say) has a double root;
+        // rounding leaves its discriminant a hair either side of zero.
+        // The difference's coefficients carry the rounding of each plane's own, so judge zero against those.
+        const discTol = 1e-12 * Math.max(b * b, Math.abs(4 * a * c), ...[cy, cx].map(([p0, p1, p2]) => Math.max(p1 * p1, Math.abs(4 * p0 * p2))));
+        if (disc < -discTol) continue;
+        if (disc <= discTol) found = [-b / (2 * a)];
+        else {
+          // The stable pair: no cancellation between b and √disc.
+          const q = -0.5 * (b + Math.sign(b || 1) * Math.sqrt(disc));
+          found = q === 0 ? [0] : [q / a, c / q];
+        }
+      }
+      for (const z of found) if (inside(z)) points.push(Math.min(Math.max(z, lo), hi));
+    }
+  }
+  // A crossing at the edge of a stretch is part of it; one found twice (at a shared boundary) counts once.
+  const inStretch = (z: number) => stretches.some(([lo, hi]) => z >= lo - 1e-9 && z <= hi + 1e-9);
+  const distinct = points
+    .filter((z) => !inStretch(z))
+    .sort((p, r) => p - r)
+    .filter((z, i, all) => i === 0 || Math.abs(z - all[i - 1]!) > 1e-9);
+  const start = Math.max(y.segments[0]?.zStart ?? Infinity, x.segments[0]?.zStart ?? Infinity);
+  const end = Math.min(y.segments.at(-1)?.zEnd ?? -Infinity, x.segments.at(-1)?.zEnd ?? -Infinity);
+  const everywhere = stretches.length === 1 && stretches[0]![0] <= start + 1e-9 && stretches[0]![1] >= end - 1e-9;
+  return { points: distinct, stretches, everywhere };
+}
+
+/** Ascending z where the beam's widths cross or touch; a stretch where they are equal throughout isn't listed (see `roundRegions`). */
+export function roundAt(y: GaussianTrace, x: GaussianTrace): number[] {
+  return roundRegions(y, x).points;
+}
+
+/** w_min/w_max at z, or null where either plane's beam doesn't reach. */
+export function ellipticityAt(y: GaussianTrace, x: GaussianTrace, z: number): number | null {
+  const wy = radiusAt(y, z);
+  const wx = radiusAt(x, z);
+  if (wy === null || wx === null) return null;
+  return Math.min(wx, wy) / Math.max(wx, wy);
 }

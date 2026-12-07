@@ -204,6 +204,14 @@ export class SvgContext {
     }
   }
 
+  rect(x: number, y: number, w: number, h: number) {
+    this.moveTo(x, y);
+    this.lineTo(x + w, y);
+    this.lineTo(x + w, y + h);
+    this.lineTo(x, y + h);
+    this.closePath();
+  }
+
   closePath() {
     if (!this.current) return;
     this.path.push('Z');
@@ -247,18 +255,18 @@ export class SvgContext {
     this.state.clipGroups++;
   }
 
-  private rect(x: number, y: number, w: number, h: number): string {
+  private rectAttrs(x: number, y: number, w: number, h: number): string {
     const [x0, y0] = this.pt(x, y);
     const [x1, y1] = this.pt(x + w, y + h);
     return `x="${num(Math.min(x0, x1))}" y="${num(Math.min(y0, y1))}" width="${num(Math.abs(x1 - x0))}" height="${num(Math.abs(y1 - y0))}"`;
   }
 
   fillRect(x: number, y: number, w: number, h: number) {
-    this.body.push(`<rect ${this.rect(x, y, w, h)} ${this.paint('fill', this.state.fillStyle)}/>`);
+    this.body.push(`<rect ${this.rectAttrs(x, y, w, h)} ${this.paint('fill', this.state.fillStyle)}/>`);
   }
 
   strokeRect(x: number, y: number, w: number, h: number) {
-    this.body.push(`<rect ${this.rect(x, y, w, h)} fill="none" ${this.paint('stroke', this.state.strokeStyle)}/>`);
+    this.body.push(`<rect ${this.rectAttrs(x, y, w, h)} fill="none" ${this.paint('stroke', this.state.strokeStyle)}/>`);
   }
 
   /** The export starts from a blank picture, so clearing has nothing to do. */

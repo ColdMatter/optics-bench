@@ -1,12 +1,14 @@
-import { focusPerWavelength, focusShiftCurve, screenMagnifications, screenStats, type FocusResult, type Magnification } from '../engine/focus';
-import { radiusAt } from '../engine/gaussian';
-import { opticExtent } from '../engine/optic';
-import type { GaussianTrace, Id, Optic, Screen, Setup, SetupTrace, Source, TraceWarning } from '../engine/types';
+import { focusPerWavelength, focusShiftCurve, isOffAxis, screenMagnifications, screenStats, type FocusResult, type Magnification } from '../engine/focus';
+import { ellipticityAt, radiusAt, roundRegions, type RoundRegions } from '../engine/gaussian';
+import type { GaussianTrace, Id, Optic, Plane, Screen, Setup, SetupTrace, Source, TraceWarning } from '../engine/types';
+import type { TraceResults } from './app';
 import { wavelengthColour } from './colours';
 import { formatFull, h, numberControl, type Control } from './controls';
 import { kindNames } from './elements';
 import type { ExportTable, ExportTables } from './export';
 import type { AppState } from './store';
+
+export { isOffAxis };
 
 export const OFF_AXIS_NOTE = 'Tangential (meridional) rays only — sagittal focus not computed';
 const NO_RAYS = 'No rays reach this point';
@@ -25,11 +27,15 @@ export function formatLength(lengthMm: number): string {
   return Math.abs(um) < 0.01 ? `${um.toFixed(2)} µm` : `${um.toPrecision(3)} µm`;
 }
 
-/** One value in a readout table. `warn` colours it, and `title` explains it on hover. */
+/**
+ * One value in a readout table. `warn` colours it, and `title` explains it on hover. A cell with `span: 2`
+ * also covers the next column, whose entry is null and is neither drawn nor exported.
+ */
 export interface Cell {
   text: string;
   warn?: boolean;
   title?: string;
+  span?: number;
 }
 
 /** A row of a source's readout table: one cell per wavelength column, null where there is nothing. */
@@ -48,9 +54,13 @@ export interface Note {
   warn: boolean;
 }
 
-/** A source's readouts: a column per wavelength, shortest first, then rows, then notes. */
+/**
+ * A source's readouts: a column per wavelength, shortest first, then rows, then notes. When the planes
+ * differ, `planes` names each column's plane and the columns run λ1·y, λ1·x, λ2·y, λ2·x, ….
+ */
 export interface SourceReadout {
   wavelengthsNm: number[];
+  planes?: Plane[];
   rows: ReadoutRow[];
   notes: Note[];
 }
@@ -149,16 +159,6 @@ export function gaussianRows(beams: GaussianTrace[], labels: Record<Id, string>)
   return { rows, notes };
 }
 
-const hasPower = (o: Optic) => o.kind === 'lens' || o.kind === 'ideal' || o.kind === 'slm';
-
-/** Off axis: the source is raised or angled, or a decentred or tilted optic lies in its path. */
-export function isOffAxis(setup: Setup, source: Source): boolean {
-  if (source.y !== 0) return true;
-  if (source.kind !== 'point' && source.angleDeg !== 0) return true;
-  return setup.optics.some(
-    (o) => hasPower(o) && opticExtent(o)[0] >= source.z && 'tiltDeg' in o && (o.decentreMm !== 0 || o.tiltDeg !== 0),
-  );
-}
 
 /** Trace warnings in plain words, naming the elements concerned. */
 export function describeWarnings(setup: Setup, warnings: TraceWarning[]): string[] {
@@ -192,6 +192,14 @@ export function describeWarnings(setup: Setup, warnings: TraceWarning[]): string
     lines.push(`${glass} index extrapolated beyond its data at ${at} nm${users.length ? ` (${users.join(', ')})` : ''}`);
   }
   return lines;
+}
+
+/** Both planes' trace warnings in words; one only x raises is marked "x:". */
+function planeWarnings(setup: Setup, results: TraceResults): string[] {
+  const y = describeWarnings(setup, results.planes.y.trace.warnings);
+  if (results.identical) return y;
+  const x = describeWarnings(setup, results.planes.x.trace.warnings);
+  return [...y, ...x.filter((w) => !y.includes(w)).map((w) => `x: ${w}`)];
 }
 
 // The focus searches trace again, so they run once per setup, not once per frame.
@@ -294,14 +302,151 @@ export function sourceReadout(
   return { wavelengthsNm, rows, notes: offAxisNote };
 }
 
+function sameReadout(a: SourceReadout, b: SourceReadout): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/**
+ * The two planes' rows side by side. Rows are matched by label under the same heading; a row in one plane only
+ * gets "—" in the other's columns (null under a heading). Rows only x has go after the row they follow in x.
+ */
+function mergeRows(y: ReadoutRow[], x: ReadoutRow[], columns: number): ReadoutRow[] {
+  const keyed = (rows: ReadoutRow[]) => {
+    let heading = '';
+    return rows.map((row) => {
+      if (row.heading) heading = row.label;
+      else if (!row.sub) heading = '';
+      return { key: row.heading ? `#${row.label}` : `${heading}|${row.label}`, row };
+    });
+  };
+  const ys = keyed(y);
+  const xs = keyed(x);
+  const order = ys.map((r) => r.key);
+  xs.forEach((r, i) => {
+    if (order.includes(r.key)) return;
+    const before = i > 0 ? order.indexOf(xs[i - 1]!.key) : -1;
+    order.splice(before + 1, 0, r.key);
+  });
+  const missing = (row: ReadoutRow): (Cell | null)[] => Array.from({ length: columns }, () => (row.heading ? null : DASH));
+  return order.map((key) => {
+    const ry = ys.find((r) => r.key === key)?.row;
+    const rx = xs.find((r) => r.key === key)?.row;
+    const base = (ry ?? rx)!;
+    const yCells = ry?.cells ?? missing(base);
+    const xCells = rx?.cells ?? missing(base);
+    return { ...base, cells: yCells.flatMap((c, i) => [c, xCells[i] ?? null]) };
+  });
+}
+
+/** Notes in both planes once; a note from one plane only is marked with it. */
+function mergeNotes(y: Note[], x: Note[]): Note[] {
+  const has = (list: Note[], n: Note) => list.some((m) => m.text === n.text);
+  return [
+    ...y.map((n) => (has(x, n) ? n : { ...n, text: `y: ${n.text}` })),
+    ...x.filter((n) => !has(y, n)).map((n) => ({ ...n, text: `x: ${n.text}` })),
+  ];
+}
+
+const spanned = (cell: Cell): [Cell, null] => [{ ...cell, span: 2 }, null];
+
+/** "everywhere", "never", or the round points and stretches in z order: "0.000 – 100.000 mm, 172.545 mm". */
+export function roundText({ points, stretches, everywhere }: RoundRegions): string {
+  if (everywhere) return 'everywhere';
+  const parts = [
+    ...points.map((z) => ({ z, text: mm(z) })),
+    ...stretches.map(([a, b]) => ({ z: a, text: `${mm(a).replace(/ mm$/, '')} – ${mm(b)}` })),
+  ].sort((p, q) => p.z - q.z);
+  return parts.length ? parts.map((p) => p.text).join(', ') : 'never';
+}
+
+/** The comparison rows under "Both planes": round at z and ellipticity, or the astigmatic focus difference. */
+function bothPlanesRows(source: Source, results: TraceResults): ReadoutRow[] {
+  const { y, x } = results.planes;
+  if (source.kind === 'gaussian') {
+    const pairs = y.gaussians
+      .filter((g) => g.sourceId === source.id)
+      .sort(byWavelength)
+      .map((gy) => [gy, x.gaussians.find((g) => g.sourceId === source.id && g.wavelengthNm === gy.wavelengthNm)] as const);
+    const rows: ReadoutRow[] = [
+      {
+        label: 'Round at z',
+        sub: true,
+        title: 'Where the beam is round: w_x = w_y',
+        cells: pairs.flatMap(([gy, gx]) => {
+          if (!gx) return spanned(DASH);
+          return spanned({ text: roundText(roundRegions(gy, gx)) });
+        }),
+      },
+    ];
+    for (const screen of screensAfter(y.setup, source)) {
+      rows.push({
+        label: `Ellipticity w_min/w_max at ${screen.label}`,
+        sub: true,
+        cells: pairs.flatMap(([gy, gx]) => {
+          const e = gx ? ellipticityAt(gy, gx, screen.z) : null;
+          return spanned(e === null || !Number.isFinite(e) ? DASH : { text: e.toPrecision(3) });
+        }),
+      });
+    }
+    return rows;
+  }
+  // Each plane's fan stays in its plane only on axis; off axis z_x − z_y would mix a tangential and an on-axis focus.
+  const ySource = y.setup.sources.find((s) => s.id === source.id)!;
+  const xSource = x.setup.sources.find((s) => s.id === source.id)!;
+  if (isOffAxis(y.setup, ySource) || isOffAxis(x.setup, xSource)) return [];
+  const fy = [...memoFocus(y.setup, source.id)].sort(byWavelength);
+  const fx = [...memoFocus(x.setup, source.id)].sort(byWavelength);
+  return [
+    {
+      label: 'Astigmatism z_x − z_y',
+      sub: true,
+      title: 'The paraxial focus in x minus that in y',
+      cells: fy.flatMap((ry) => {
+        const rx = fx.find((r) => r.wavelengthNm === ry.wavelengthNm);
+        if (!rx || ry.paraxialZ === null || rx.paraxialZ === null) return spanned(DASH);
+        return spanned({ text: signed(rx.paraxialZ - ry.paraxialZ) });
+      }),
+    },
+  ];
+}
+
+/**
+ * A source's readouts in both planes: its y readout as today where its planes read alike, otherwise a y and
+ * an x column per wavelength, with rows under "Both planes" comparing them.
+ */
+export function twoPlaneReadout(setup: Setup, source: Source, results: TraceResults, labels: Record<Id, string>): SourceReadout {
+  const { y, x } = results.planes;
+  const inPlane = (p: typeof y) =>
+    sourceReadout(p.setup, p.setup.sources.find((s) => s.id === source.id)!, p.trace, p.gaussians, labels);
+  const ry = inPlane(y);
+  if (results.identical) return ry;
+  const rx = inPlane(x);
+  // Off axis in either plane, neither plane's fan is the whole story: the other's is no sagittal focus either.
+  const inSetup = (p: typeof y) => p.setup.sources.find((s) => s.id === source.id)!;
+  if (isOffAxis(y.setup, inSetup(y)) || isOffAxis(x.setup, inSetup(x))) {
+    for (const r of [ry, rx]) if (!r.notes.some((n) => n.text === OFF_AXIS_NOTE)) r.notes.push({ text: OFF_AXIS_NOTE, warn: false });
+  }
+  if (sameReadout(ry, rx)) return ry;
+  const both = bothPlanesRows(source, results);
+  const columns = ry.wavelengthsNm.length;
+  const rows = mergeRows(ry.rows, rx.rows, columns);
+  if (both.length) rows.push({ label: 'Both planes', heading: true, cells: Array.from({ length: 2 * columns }, () => null) }, ...both);
+  return {
+    wavelengthsNm: ry.wavelengthsNm.flatMap((nm) => [nm, nm]),
+    planes: ry.wavelengthsNm.flatMap(() => ['y', 'x'] as Plane[]),
+    rows,
+    notes: mergeNotes(ry.notes, rx.notes),
+  };
+}
+
 /**
  * The readouts as text: a table per source, rows under a screen named "Screen: quantity", and
  * the trace warnings. Values are as displayed, units included.
  */
-export function readoutsExport(setup: Setup, trace: SetupTrace, gaussians: GaussianTrace[]): ExportTables {
+export function readoutsExport(setup: Setup, results: TraceResults): ExportTables {
   const labels: Record<Id, string> = Object.fromEntries([...setup.sources, ...setup.optics].map((e) => [e.id, e.label]));
   const tables = setup.sources.map((source): ExportTable => {
-    const readout = sourceReadout(setup, source, trace, gaussians, labels);
+    const readout = twoPlaneReadout(setup, source, results, labels);
     const rows: string[][] = [];
     let heading: string | null = null;
     for (const row of readout.rows) {
@@ -319,12 +464,15 @@ export function readoutsExport(setup: Setup, trace: SetupTrace, gaussians: Gauss
       rows.push([heading ? `${heading}: ${row.label}` : row.label, ...cells]);
     }
     return {
-      header: [`${source.label || kindNames[source.kind]} (${kindNames[source.kind]})`, ...readout.wavelengthsNm.map((nm) => `${nm} nm`)],
+      header: [
+        `${source.label || kindNames[source.kind]} (${kindNames[source.kind]})`,
+        ...readout.wavelengthsNm.map((nm, i) => (readout.planes ? `${nm} nm ${readout.planes[i]}` : `${nm} nm`)),
+      ],
       rows,
       notes: readout.notes.map((n) => n.text),
     };
   });
-  return { tables, warnings: describeWarnings(setup, trace.warnings) };
+  return { tables, warnings: planeWarnings(setup, results) };
 }
 
 function readoutTable(title: (Node | string)[], readout: SourceReadout): HTMLTableElement {
@@ -332,16 +480,35 @@ function readoutTable(title: (Node | string)[], readout: SourceReadout): HTMLTab
     'tr',
     {},
     h('th', { class: 'ro-title', scope: 'col' }, ...title),
-    ...readout.wavelengthsNm.map((nm) =>
-      h('th', { class: 'ro-wavelength', scope: 'col' }, h('span', { class: 'ro-dot', style: `background: ${wavelengthColour(nm)}` }), `${nm} nm`),
+    ...readout.wavelengthsNm.map((nm, i) =>
+      h(
+        'th',
+        { class: 'ro-wavelength', scope: 'col' },
+        h('span', { class: 'ro-dot', style: `background: ${wavelengthColour(nm)}` }),
+        `${nm} nm`,
+        readout.planes && h('span', { class: 'muted ro-plane' }, ` ${readout.planes[i]}`),
+      ),
     ),
   );
+  const cellsOf = (cells: (Cell | null)[]) => {
+    const out: HTMLElement[] = [];
+    for (let i = 0; i < cells.length; i++) {
+      const cell = cells[i];
+      if (!cell) {
+        out.push(h('td'));
+        continue;
+      }
+      out.push(h('td', { class: cell.warn ? 'warn' : undefined, title: cell.title, colspan: cell.span }, cell.text));
+      if (cell.span) i += cell.span - 1;
+    }
+    return out;
+  };
   const body = readout.rows.map((row) =>
     h(
       'tr',
       { class: row.heading ? 'ro-heading' : row.sub ? 'ro-sub' : undefined },
       h('th', { scope: 'row', title: row.title }, row.label),
-      ...row.cells.map((cell) => (cell ? h('td', { class: cell.warn ? 'warn' : undefined, title: cell.title }, cell.text) : h('td'))),
+      ...cellsOf(row.cells),
     ),
   );
   return h('table', { class: 'readout-table' }, h('thead', {}, head), h('tbody', {}, ...body));
@@ -360,7 +527,7 @@ interface ReadoutsView {
   minControl: Control;
   maxControl: Control;
   plot: { range: PlotRange | null; sourceId: Id | null };
-  last: { setup: Setup; selectedId: Id | null; trace: SetupTrace; gaussians: GaussianTrace[] } | null;
+  last: { setup: Setup; selectedId: Id | null; results: TraceResults } | null;
   rerender(): void;
 }
 
@@ -565,7 +732,7 @@ function renderPlot(view: ReadoutsView, setup: Setup, selectedId: Id | null): vo
 }
 
 /** Fills the readouts panel: per source, focus or waists per wavelength, screen spots, then warnings; and the focal-shift plot. */
-export function renderReadouts(el: HTMLElement, state: AppState, trace: SetupTrace, gaussians: GaussianTrace[]): void {
+export function renderReadouts(el: HTMLElement, state: AppState, results: TraceResults): void {
   let view = views.get(el);
   if (!view) {
     view = createView(el);
@@ -573,14 +740,15 @@ export function renderReadouts(el: HTMLElement, state: AppState, trace: SetupTra
   }
   const { setup, selectedId } = state;
   const last = view.last;
-  if (last && last.setup === setup && last.selectedId === selectedId && last.trace === trace && last.gaussians === gaussians) return;
-  view.last = { setup, selectedId, trace, gaussians };
+  // Each frame is a new object, but its `planes` is the app's cached result for this setup.
+  if (last && last.setup === setup && last.selectedId === selectedId && last.results.planes === results.planes) return;
+  view.last = { setup, selectedId, results };
   const current = view;
   view.rerender = () => renderPlot(current, setup, selectedId);
 
   const labels: Record<Id, string> = Object.fromEntries([...setup.sources, ...setup.optics].map((e) => [e.id, e.label]));
   const blocks: HTMLElement[] = setup.sources.map((source) => {
-    const readout = sourceReadout(setup, source, trace, gaussians, labels);
+    const readout = twoPlaneReadout(setup, source, results, labels);
     const title = [source.label || kindNames[source.kind], h('span', { class: 'muted' }, ` · ${kindNames[source.kind]}`)];
     return h(
       'div',
@@ -589,7 +757,7 @@ export function renderReadouts(el: HTMLElement, state: AppState, trace: SetupTra
       ...readout.notes.map((note) => h('div', { class: note.warn ? 'ro-note warn' : 'ro-note' }, note.text)),
     );
   });
-  const warnings = describeWarnings(setup, trace.warnings);
+  const warnings = planeWarnings(setup, results);
   if (warnings.length) {
     blocks.push(
       h('div', { class: 'readout-source' }, h('h3', {}, 'Warnings'), ...warnings.map((w) => h('div', { class: 'line warn' }, w))),

@@ -26809,6 +26809,144 @@
 		});
 		return m;
 	}
+	// src/engine/planes.ts
+	/** Fields that are positions or directions: never linked, and 0 in x unless set. */
+	const POSITION_KEYS = [
+		"y",
+		"angleDeg",
+		"decentreMm"
+	];
+	/** Sizes and powers: linked (x = y) unless set in `xPlane`. */
+	const LINKABLE_KEYS = [
+		"coneHalfAngleDeg",
+		"widthMm",
+		"waistRadiusMm",
+		"waistZ",
+		"m2",
+		"focalLengthMm",
+		"apertureMm",
+		"diameterMm"
+	];
+	/** The terms of an SLM phase that are a lens in both planes: Fresnel terms and even polynomial orders. */
+	function symmetricPhase(terms) {
+		const out = [];
+		for (const term of terms) if (term.kind === "fresnel") out.push(term);
+		else if (term.kind === "polynomial") {
+			const even = term.coefficientsRad.map((a, i) => i % 2 === 1 ? a : 0);
+			if (even.some((a) => a !== 0)) out.push({
+				kind: "polynomial",
+				coefficientsRad: even
+			});
+		}
+		return out;
+	}
+	const prescriptionMemo = /* @__PURE__ */ new WeakMap();
+	/** Prescriptions a projection made flat: a cylinder seen side on, which has no power in that plane. */
+	const flattened = /* @__PURE__ */ new WeakSet();
+	/** Whether a projection flattened this prescription (a cylinder in its flat plane), so it focuses nothing there. */
+	const isFlattened = (p) => flattened.has(p);
+	/** The prescription as one plane sees it: half-widths along the local axis in that plane, flat if the lens is a cylinder seen side on. */
+	function planePrescription(p, useLocalX) {
+		const flat = p.cylindrical === true && useLocalX;
+		const rectangular = p.surfaces.some((s) => s.semiDiameterXMm !== void 0);
+		if (!flat && !p.cylindrical && !rectangular) return p;
+		const key = `${flat}|${useLocalX}`;
+		let byKey = prescriptionMemo.get(p);
+		if (!byKey) prescriptionMemo.set(p, byKey = /* @__PURE__ */ new Map());
+		let out = byKey.get(key);
+		if (!out) {
+			const { cylindrical: _, ...rest } = p;
+			out = {
+				...rest,
+				surfaces: p.surfaces.map(({ semiDiameterXMm, ...s }) => ({
+					...s,
+					semiDiameterMm: useLocalX ? semiDiameterXMm ?? s.semiDiameterMm : s.semiDiameterMm,
+					...flat ? {
+						curvature: 0,
+						conic: 0,
+						asphere: []
+					} : {}
+				}))
+			};
+			byKey.set(key, out);
+			if (flat) flattened.add(out);
+		}
+		return out;
+	}
+	function projectItem(item, plane) {
+		const bag = item;
+		const lens = item.kind === "lens" ? item : null;
+		if (plane === "y") {
+			const prescription = lens ? planePrescription(lens.prescription, lens.rotationDeg === 90) : void 0;
+			if (!("xPlane" in bag) && !(lens && ("rotationDeg" in lens || prescription !== lens.prescription))) return item;
+			const { xPlane: _x, rotationDeg: _r, ...rest } = bag;
+			return lens ? {
+				...rest,
+				prescription
+			} : rest;
+		}
+		const { xPlane, rotationDeg: _r, ...rest } = bag;
+		const out = { ...rest };
+		for (const key of POSITION_KEYS) if (key in out) out[key] = 0;
+		if ("tiltDeg" in out) out.tiltDeg = 0;
+		const { phase, ...x } = xPlane ?? {};
+		Object.assign(out, x);
+		if (item.kind === "slm") out.phase = phase ?? symmetricPhase(item.phase);
+		if (lens) out.prescription = planePrescription(lens.prescription, lens.rotationDeg !== 90);
+		return out;
+	}
+	function project(setup, plane) {
+		const sources = setup.sources.map((s) => projectItem(s, plane));
+		const optics = setup.optics.map((o) => projectItem(o, plane));
+		return sources.every((s, i) => s === setup.sources[i]) && optics.every((o, i) => o === setup.optics[i]) ? setup : {
+			...setup,
+			sources,
+			optics
+		};
+	}
+	function deepEqual(a, b) {
+		if (a === b) return true;
+		if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+		if (Array.isArray(a) !== Array.isArray(b)) return false;
+		const ka = Object.keys(a);
+		const kb = Object.keys(b);
+		if (ka.length !== kb.length) return false;
+		return ka.every((k) => k in b && deepEqual(a[k], b[k]));
+	}
+	function sameElement(a, b) {
+		const ba = a;
+		const bb = b;
+		const keys = /* @__PURE__ */ new Set([...Object.keys(ba), ...Object.keys(bb)]);
+		for (const k of keys) if (k === "prescription" ? ba[k] !== bb[k] : !deepEqual(ba[k], bb[k])) return false;
+		return true;
+	}
+	const projectionMemo = /* @__PURE__ */ new WeakMap();
+	function projections(setup) {
+		let found = projectionMemo.get(setup);
+		if (!found) {
+			const y = project(setup, "y");
+			const x = project(setup, "x");
+			const identical = x.sources.every((s, i) => sameElement(s, y.sources[i])) && x.optics.every((o, i) => sameElement(o, y.optics[i]));
+			found = {
+				y,
+				x: identical ? y : x,
+				identical
+			};
+			projectionMemo.set(setup, found);
+		}
+		return found;
+	}
+	/**
+	* An ordinary single-plane setup for one plane, with the same ids. The y projection of a setup with
+	* nothing per-plane is the setup itself; when the planes are identical, the x projection is the y one.
+	*/
+	function projectToPlane(setup, plane) {
+		return projections(setup)[plane];
+	}
+	/** Whether both planes project to the same setup, so tracing one serves for both. */
+	function planesIdentical(setup) {
+		return projections(setup).identical;
+	}
 	// src/engine/slm.ts
 	const NM_TO_MM$2 = 1e-6;
 	function tableDerivatives(yMm, phaseRad) {
@@ -26930,6 +27068,15 @@
 		];
 	}
 	// src/engine/optic.ts
+	/**
+	* Whether the optic focuses, so a waist is worth recording after it: not an aperture or screen, an ideal lens
+	* with no power in this plane, or a cylindrical lens a projection flattened. Any other lens counts, as it always has.
+	*/
+	function hasPower(o) {
+		if (o.kind === "ideal") return Number.isFinite(o.focalLengthMm);
+		if (o.kind === "lens") return !isFlattened(o.prescription);
+		return o.kind === "slm";
+	}
 	/** Axial [start, end] of an element, ignoring tilt. */
 	function opticExtent(o) {
 		return o.kind === "lens" ? [o.z, o.z + lensThickness(o.prescription)] : [o.z, o.z];
@@ -27102,7 +27249,7 @@
 					hi = radians(source.coneHalfAngleDeg);
 					lo = -hi;
 				} else {
-					const first = sortedByAxialStart(optics.filter((o) => opticExtent(o)[0] >= source.z))[0];
+					const first = sortedByAxialStart(optics.filter((o) => opticExtent(o)[0] >= source.z)).find((o) => !(o.kind === "aperture" && !Number.isFinite(o.diameterMm)));
 					const edges = first && apertureEdges(first);
 					const distance = first ? first.z - source.z : 0;
 					if (edges && distance > 0) {
@@ -27244,7 +27391,6 @@
 			case "screen": return Infinity;
 		}
 	}
-	const hasPower = (o) => o.kind === "lens" || o.kind === "ideal" || o.kind === "slm";
 	function traceGaussian(source, optics, wavelengthNm, glasses, endZ) {
 		const lambdaEff = effectiveWavelengthMm(wavelengthNm, source.m2);
 		const rayleigh = Math.PI * source.waistRadiusMm ** 2 / lambdaEff;
@@ -27335,6 +27481,64 @@
 			re: segment.qStart.re + (z - segment.zStart),
 			im: segment.qStart.im
 		}, effectiveWavelengthMm(trace.wavelengthNm, trace.m2));
+	}
+	function widthSquaredCoefficients(trace, s) {
+		const k = effectiveWavelengthMm(trace.wavelengthNm, trace.m2) / (Math.PI * s.qStart.im);
+		const c = s.qStart.re - s.zStart;
+		return [
+			k,
+			2 * k * c,
+			k * (c * c + s.qStart.im * s.qStart.im)
+		];
+	}
+	/** Where the beam is round (w_x = w_y), inside the stretches both traces cover. */
+	function roundRegions(y, x) {
+		const points = [];
+		const stretches = [];
+		for (const sy of y.segments) for (const sx of x.segments) {
+			const lo = Math.max(sy.zStart, sx.zStart);
+			const hi = Math.min(sy.zEnd, sx.zEnd);
+			if (!(lo <= hi)) continue;
+			const cy = widthSquaredCoefficients(y, sy);
+			const cx = widthSquaredCoefficients(x, sx);
+			const [a, b, c] = [
+				cx[0] - cy[0],
+				cx[1] - cy[1],
+				cx[2] - cy[2]
+			];
+			const zScale = Math.max(Math.abs(lo), Math.abs(hi), 1);
+			const tol = 1e-12 * Math.max(...cy.map((v, i) => Math.abs(v) * zScale ** (2 - i)));
+			const inside = (z) => z >= lo - 1e-9 && z <= hi + 1e-9;
+			if (Math.abs(a) * zScale ** 2 <= tol && Math.abs(b) * zScale <= tol) {
+				if (Math.abs(c) > tol) continue;
+				const last = stretches[stretches.length - 1];
+				if (last && lo <= last[1] + 1e-9) last[1] = Math.max(last[1], hi);
+				else stretches.push([lo, hi]);
+				continue;
+			}
+			let found;
+			if (Math.abs(a) * zScale ** 2 <= tol) found = [-c / b];
+			else {
+				const disc = b * b - 4 * a * c;
+				const discTol = 1e-12 * Math.max(b * b, Math.abs(4 * a * c), ...[cy, cx].map(([p0, p1, p2]) => Math.max(p1 * p1, Math.abs(4 * p0 * p2))));
+				if (disc < -discTol) continue;
+				if (disc <= discTol) found = [-b / (2 * a)];
+				else {
+					const q = -.5 * (b + Math.sign(b || 1) * Math.sqrt(disc));
+					found = q === 0 ? [0] : [q / a, c / q];
+				}
+			}
+			for (const z of found) if (inside(z)) points.push(Math.min(Math.max(z, lo), hi));
+		}
+		const inStretch = (z) => stretches.some(([lo, hi]) => z >= lo - 1e-9 && z <= hi + 1e-9);
+		const distinct = points.filter((z) => !inStretch(z)).sort((p, r) => p - r).filter((z, i, all) => i === 0 || Math.abs(z - all[i - 1]) > 1e-9);
+		const start = Math.max(y.segments[0]?.zStart ?? Infinity, x.segments[0]?.zStart ?? Infinity);
+		const end = Math.min(y.segments.at(-1)?.zEnd ?? -Infinity, x.segments.at(-1)?.zEnd ?? -Infinity);
+		return {
+			points: distinct,
+			stretches,
+			everywhere: stretches.length === 1 && stretches[0][0] <= start + 1e-9 && stretches[0][1] >= end - 1e-9
+		};
 	}
 	// src/engine/focus.ts
 	const PARAXIAL_ANGLE_RAD = 1e-4;
@@ -27599,15 +27803,48 @@
 			this.name = "SetupFormatError";
 		}
 	};
+	/** x-plane positions and the SLM phase, by in-memory key, as the file names them. */
+	const X_FILE_KEYS = {
+		y: "x",
+		angleDeg: "angleXDeg",
+		decentreMm: "decentreXMm",
+		phase: "phaseX"
+	};
+	/** Whether a prescription differs between the planes: cylindrical, or with a rectangular aperture. */
+	const prescriptionHasTwoPlanes = (p) => p.cylindrical === true || p.surfaces.some((t) => t.semiDiameterXMm !== void 0);
+	/** Whether the setup uses anything a version 1 or 2 file can't hold. */
+	function needsTwoPlanes(setup) {
+		return [...setup.sources, ...setup.optics].some((e) => {
+			const bag = e;
+			if (bag.xPlane && Object.keys(bag.xPlane).length) return true;
+			if (bag.focalLengthMm === Infinity || bag.diameterMm === Infinity) return true;
+			if (e.kind !== "lens") return false;
+			return e.rotationDeg !== void 0 || prescriptionHasTwoPlanes(e.prescription);
+		});
+	}
+	const fileNumber = (v) => v === Infinity ? null : v;
+	function elementToFile(e) {
+		const { xPlane, ...rest } = e;
+		const out = { ...rest };
+		for (const key of LINKABLE_KEYS) {
+			if (!(key in out)) continue;
+			out[key] = xPlane && key in xPlane ? {
+				x: fileNumber(xPlane[key]),
+				y: fileNumber(out[key])
+			} : fileNumber(out[key]);
+		}
+		for (const [key, fileKey] of Object.entries(X_FILE_KEYS)) if (xPlane && key in xPlane) out[fileKey] = xPlane[key];
+		return out;
+	}
 	function serialiseSetup(setup) {
-		const { measurements, ...rest } = setup;
-		const out = measurements?.length ? {
+		const { measurements, sources, optics, ...rest } = setup;
+		const version = needsTwoPlanes(setup) ? 3 : measurements?.length ? 2 : 1;
+		const out = {
 			...rest,
-			version: 2,
-			measurements
-		} : {
-			...rest,
-			version: 1
+			version,
+			sources: sources.map(elementToFile),
+			optics: optics.map(elementToFile),
+			...measurements?.length ? { measurements } : {}
 		};
 		return JSON.stringify(out, null, 2);
 	}
@@ -27688,6 +27925,37 @@
 		if (!options.includes(v)) fail(path, `expected one of ${options.map((o) => `"${o}"`).join(", ")}, got ${JSON.stringify(v)}`);
 		return v;
 	}
+	/**
+	* A linkable field: a value for both planes, or `{ x, y }`. Where `none` is given, null means none
+	* (Infinity in memory) and `none` is the message when neither plane has a finite value.
+	*/
+	function linkable(o, key, path, read, none) {
+		const p = at(path, key);
+		const v = o[key];
+		const one = (u, pp) => u === null && none ? Infinity : read(u, pp);
+		if (typeof v === "object" && v !== null && !Array.isArray(v)) {
+			const both = v;
+			const y = one(both.y, `${p}.y`);
+			const x = one(both.x, `${p}.x`);
+			if (none && y === Infinity && x === Infinity) fail(p, none);
+			return {
+				y,
+				x
+			};
+		}
+		if (v === null && none) fail(p, none);
+		return { y: read(v, p) };
+	}
+	/** Builds `xPlane` from the linkable values read and the file's x fields; undefined when nothing differs. */
+	function xPlaneOf(o, path, linked, readPhase) {
+		const x = {};
+		for (const [key, value] of Object.entries(linked)) if (value.x !== void 0) x[key] = value.x;
+		if ("y" in o && o.x !== void 0) x.y = num(o.x, at(path, "x"));
+		if ("angleDeg" in o && o.angleXDeg !== void 0) x.angleDeg = num(o.angleXDeg, at(path, "angleXDeg"));
+		if ("decentreMm" in o && o.decentreXMm !== void 0) x.decentreMm = num(o.decentreXMm, at(path, "decentreXMm"));
+		if (readPhase && o.phaseX !== void 0) x.phase = readPhase(o.phaseX, at(path, "phaseX"));
+		return Object.keys(x).length ? { xPlane: x } : {};
+	}
 	function readPlaced(o, path) {
 		return {
 			id: nonEmptyStr(o.id, at(path, "id")),
@@ -27714,29 +27982,42 @@
 		base.wavelengthsNm.forEach((w, i) => positive(w, `${at(path, "wavelengthsNm")}[${i}]`));
 		const rayCount = () => byRule(numberRules.count)(o.rayCount, at(path, "rayCount"));
 		if (kind === "point") {
-			const cone = o.coneHalfAngleDeg;
-			const coneHalfAngleDeg = cone === "fill" ? "fill" : numWhere(cone, at(path, "coneHalfAngleDeg"), numberRules.cone.ok, `"fill" or ${numberRules.cone.expected}`);
+			const readCone = (cone, p) => cone === "fill" ? "fill" : numWhere(cone, p, numberRules.cone.ok, `"fill" or ${numberRules.cone.expected}`);
+			const cone = linkable(o, "coneHalfAngleDeg", path, readCone);
 			return {
 				...base,
 				kind,
-				coneHalfAngleDeg,
-				rayCount: rayCount()
+				coneHalfAngleDeg: cone.y,
+				rayCount: rayCount(),
+				...xPlaneOf(o, path, { coneHalfAngleDeg: cone })
 			};
 		}
-		if (kind === "collimated") return {
-			...base,
-			kind,
-			widthMm: nonNegative(o.widthMm, at(path, "widthMm")),
-			angleDeg: num(o.angleDeg, at(path, "angleDeg")),
-			rayCount: rayCount()
-		};
+		if (kind === "collimated") {
+			const width = linkable(o, "widthMm", path, nonNegative);
+			return {
+				...base,
+				kind,
+				widthMm: width.y,
+				angleDeg: num(o.angleDeg, at(path, "angleDeg")),
+				rayCount: rayCount(),
+				...xPlaneOf(o, path, { widthMm: width })
+			};
+		}
+		const waistRadiusMm = linkable(o, "waistRadiusMm", path, positive);
+		const waistZ = linkable(o, "waistZ", path, num);
+		const m2 = linkable(o, "m2", path, byRule(numberRules.m2));
 		return {
 			...base,
 			kind,
 			angleDeg: num(o.angleDeg, at(path, "angleDeg")),
-			waistRadiusMm: positive(o.waistRadiusMm, at(path, "waistRadiusMm")),
-			waistZ: num(o.waistZ, at(path, "waistZ")),
-			m2: byRule(numberRules.m2)(o.m2, at(path, "m2"))
+			waistRadiusMm: waistRadiusMm.y,
+			waistZ: waistZ.y,
+			m2: m2.y,
+			...xPlaneOf(o, path, {
+				waistRadiusMm,
+				waistZ,
+				m2
+			})
 		};
 	}
 	function readSurface(v, path, last) {
@@ -27750,6 +28031,7 @@
 			conic: num(o.conic, at(path, "conic")),
 			asphere: numArr(o.asphere, at(path, "asphere")),
 			semiDiameterMm: positive(o.semiDiameterMm, at(path, "semiDiameterMm")),
+			...o.semiDiameterXMm === void 0 ? {} : { semiDiameterXMm: positive(o.semiDiameterXMm, at(path, "semiDiameterXMm")) },
 			thicknessToNextMm: nonNegative(o.thicknessToNextMm, at(path, "thicknessToNextMm")),
 			glassAfter
 		};
@@ -27759,13 +28041,42 @@
 		const surfacesPath = at(path, "surfaces");
 		const surfaces = arr(o.surfaces, surfacesPath);
 		if (surfaces.length < 2) fail(surfacesPath, "expected at least 2 surfaces");
+		const design = o.designWavelengthNm === void 0 ? {} : { designWavelengthNm: positive(o.designWavelengthNm, at(path, "designWavelengthNm")) };
+		if (o.cylindrical !== void 0 && o.cylindrical !== true) fail(at(path, "cylindrical"), "expected true, or no field");
 		return {
-			...o.designWavelengthNm === void 0 ? {} : { designWavelengthNm: positive(o.designWavelengthNm, at(path, "designWavelengthNm")) },
+			...design,
+			...o.cylindrical === true ? { cylindrical: true } : {},
 			partNumber: nonEmptyStr(o.partNumber, at(path, "partNumber")),
 			vendor: str(o.vendor, at(path, "vendor")),
 			source: oneOf(o.source, at(path, "source"), ["zmx", "drawing"]),
 			sourceRef: str(o.sourceRef, at(path, "sourceRef")),
 			surfaces: surfaces.map((s, i) => readSurface(s, `${surfacesPath}[${i}]`, i === surfaces.length - 1))
+		};
+	}
+	function readTuning(v, path, prescription) {
+		const o = obj(v, path);
+		const lastSurface = prescription.surfaces.length - 1;
+		const surface = numWhere(o.surface, at(path, "surface"), (n) => Number.isInteger(n) && n >= 0 && n <= lastSurface, `an integer from 0 to ${lastSurface}`);
+		const rangePath = at(path, "curvatureRange");
+		const range = numArr(o.curvatureRange, rangePath);
+		if (range.length !== 2 || !(range[0] < range[1])) fail(rangePath, "expected [min, max] with min < max");
+		const tuning = {
+			surface,
+			curvatureRange: [range[0], range[1]]
+		};
+		if (o.linked === void 0) return tuning;
+		const linkedPath = at(path, "linked");
+		const linked = arr(o.linked, linkedPath).map((l, i) => {
+			const lp = `${linkedPath}[${i}]`;
+			const lo = obj(l, lp);
+			return {
+				surface: numWhere(lo.surface, at(lp, "surface"), (n) => Number.isInteger(n) && n >= 0 && n <= lastSurface && n !== surface, `an integer from 0 to ${lastSurface}, not the adaptive surface`),
+				scale: num(lo.scale, at(lp, "scale"))
+			};
+		});
+		return {
+			...tuning,
+			linked
 		};
 	}
 	function readPhaseTerm(v, path) {
@@ -27813,38 +28124,58 @@
 			label: str(o.label, at(path, "label")),
 			z: num(o.z, at(path, "z"))
 		};
-		if (kind === "aperture") return {
-			kind,
-			id: nonEmptyStr(o.id, at(path, "id")),
-			label: str(o.label, at(path, "label")),
-			z: num(o.z, at(path, "z")),
-			decentreMm: num(o.decentreMm, at(path, "decentreMm")),
-			diameterMm: positive(o.diameterMm, at(path, "diameterMm"))
-		};
+		if (kind === "aperture") {
+			const diameter = linkable(o, "diameterMm", path, positive, "expected a finite diameter in at least one plane");
+			return {
+				kind,
+				id: nonEmptyStr(o.id, at(path, "id")),
+				label: str(o.label, at(path, "label")),
+				z: num(o.z, at(path, "z")),
+				decentreMm: num(o.decentreMm, at(path, "decentreMm")),
+				diameterMm: diameter.y,
+				...xPlaneOf(o, path, { diameterMm: diameter })
+			};
+		}
 		const placed = readPlaced(o, path);
 		if (kind === "lens") {
 			if (typeof o.flipped !== "boolean") fail(at(path, "flipped"), "expected true or false");
+			const rotation = o.rotationDeg === void 0 ? 0 : o.rotationDeg;
+			if (rotation !== 0 && rotation !== 90) fail(at(path, "rotationDeg"), "expected 0 or 90");
+			const prescription = readPrescription(o.prescription, at(path, "prescription"));
 			return {
 				...placed,
 				kind,
-				prescription: readPrescription(o.prescription, at(path, "prescription")),
-				flipped: o.flipped
+				prescription,
+				flipped: o.flipped,
+				...rotation === 90 ? { rotationDeg: 90 } : {},
+				...o.tuning === void 0 ? {} : { tuning: readTuning(o.tuning, at(path, "tuning"), prescription) },
+				...xPlaneOf(o, path, {})
 			};
 		}
-		if (kind === "ideal") return {
-			...placed,
-			kind,
-			focalLengthMm: nonZero(o.focalLengthMm, at(path, "focalLengthMm")),
-			apertureMm: positive(o.apertureMm, at(path, "apertureMm"))
-		};
-		const phasePath = at(path, "phase");
+		if (kind === "ideal") {
+			const focal = linkable(o, "focalLengthMm", path, nonZero, "expected power in at least one plane");
+			const aperture = linkable(o, "apertureMm", path, positive);
+			return {
+				...placed,
+				kind,
+				focalLengthMm: focal.y,
+				apertureMm: aperture.y,
+				...xPlaneOf(o, path, {
+					focalLengthMm: focal,
+					apertureMm: aperture
+				})
+			};
+		}
+		const readPhase = (v, p) => arr(v, p).map((t, i) => readPhaseTerm(t, `${p}[${i}]`));
+		const aperture = linkable(o, "apertureMm", path, positive);
 		return {
 			...placed,
 			kind,
-			apertureMm: positive(o.apertureMm, at(path, "apertureMm")),
+			apertureMm: aperture.y,
 			pixelPitchUm: positive(o.pixelPitchUm, at(path, "pixelPitchUm")),
 			designWavelengthNm: positive(o.designWavelengthNm, at(path, "designWavelengthNm")),
-			phase: arr(o.phase, phasePath).map((t, i) => readPhaseTerm(t, `${phasePath}[${i}]`))
+			phase: readPhase(o.phase, at(path, "phase")),
+			...xPlaneOf(o, path, { apertureMm: aperture }, readPhase)
 		};
 	}
 	function readGlass(v, path) {
@@ -27885,8 +28216,8 @@
 			throw new SetupFormatError(`not valid JSON: ${e.message}`);
 		}
 		const root = obj(doc, "");
-		if (typeof root.version === "number" && root.version > 2) throw new SetupFormatError(`version: ${root.version} was made by a newer version of this simulator`);
-		if (root.version !== 1 && root.version !== 2) fail("version", "expected 1 or 2");
+		if (typeof root.version === "number" && root.version > 3) throw new SetupFormatError(`version: ${root.version} was made by a newer version of this simulator`);
+		if (root.version !== 1 && root.version !== 2 && root.version !== 3) fail("version", "expected 1, 2 or 3");
 		const sources = arr(root.sources, "sources").map((s, i) => readSource(s, `sources[${i}]`));
 		const optics = arr(root.optics, "optics").map((o, i) => readOptic(o, `optics[${i}]`));
 		const glassObj = obj(root.glasses, "glasses");
@@ -27923,7 +28254,8 @@
 		radiusAt: .001,
 		waistRadius: .001,
 		waistPosition: .001,
-		collimated: .01
+		collimated: .01,
+		round: .001
 	};
 	const OVERLAP_TOLERANCE = .001;
 	const STOP_COST = 1e-12;
@@ -27997,20 +28329,49 @@
 			} : o)
 		};
 	}
+	const planesOf = (t) => t.kind === "round" ? [] : t.plane === "both" ? ["y", "x"] : [t.plane ?? "y"];
+	/** Each target's residuals in order (one per plane; 'both' gives y then x), with each one's tolerance. */
 	function evaluate(setup, targets) {
 		const glasses = lookupFor(setup.glasses);
 		const farthestZ = targets.reduce((m, t) => "z" in t ? Math.max(m, t.z) : m, -Infinity);
 		const endZ = Math.max(defaultEndZ(setup), farthestZ + Math.max(TAIL_FRACTION * Math.abs(farthestZ), MIN_TAIL_MM));
+		const identical = planesIdentical(setup);
 		const traces = /* @__PURE__ */ new Map();
-		const traceFor = (t) => {
-			const key = `${t.sourceId}@${t.wavelengthNm}`;
+		const traceFor = (t, plane) => {
+			const projected = projectToPlane(setup, identical ? "y" : plane);
+			const key = `${identical ? "y" : plane}:${t.sourceId}@${t.wavelengthNm}`;
 			if (!traces.has(key)) {
-				const source = setup.sources.find((s) => s.id === t.sourceId && s.kind === "gaussian");
-				traces.set(key, source && source.wavelengthsNm.includes(t.wavelengthNm) ? traceGaussian(source, setup.optics, t.wavelengthNm, glasses, endZ) : null);
+				const source = projected.sources.find((s) => s.id === t.sourceId && s.kind === "gaussian");
+				traces.set(key, source && source.wavelengthsNm.includes(t.wavelengthNm) ? traceGaussian(source, projected.optics, t.wavelengthNm, glasses, endZ) : null);
 			}
 			return traces.get(key);
 		};
-		return [...targets.map((t) => targetResidual(t, traceFor(t), setup)), ...overlapResiduals(setup.optics)];
+		const residuals = [];
+		const tolerances = [];
+		for (const t of targets) {
+			if (t.kind === "round") {
+				residuals.push(roundResidual(t.z, traceFor(t, "y"), traceFor(t, "x")));
+				tolerances.push(TOLERANCE.round);
+				continue;
+			}
+			for (const plane of planesOf(t)) {
+				residuals.push(targetResidual(t, traceFor(t, plane), projectToPlane(setup, plane)));
+				tolerances.push(TOLERANCE[t.kind]);
+			}
+		}
+		const overlaps = overlapResiduals(setup.optics);
+		return {
+			residuals: [...residuals, ...overlaps],
+			tolerances: [...tolerances, ...overlaps.map(() => OVERLAP_TOLERANCE)]
+		};
+	}
+	function roundResidual(z, y, x) {
+		if (!y || !x || y.centre.blockedBy !== null || x.centre.blockedBy !== null) return UNEVALUABLE_RESIDUAL;
+		const wy = radiusAt(y, z);
+		const wx = radiusAt(x, z);
+		if (wy === null || wx === null) return UNEVALUABLE_RESIDUAL;
+		const r = (wx - wy) / ((wx + wy) / 2);
+		return Number.isFinite(r) ? r : UNEVALUABLE_RESIDUAL;
 	}
 	const sumSquares = (xs) => xs.reduce((s, r) => s + r * r, 0);
 	/** Nelder–Mead with the standard coefficients; returns when `budget` evaluations are spent or the simplex collapses. */
@@ -28061,7 +28422,7 @@
 		const toZ = (u) => variables.map((v, i) => v.minZ + (v.maxZ - v.minZ) * (1 + Math.sin(u[i])) / 2);
 		const toU = (z, v) => v.maxZ === v.minZ ? 0 : Math.asin(Math.min(1, Math.max(-1, 2 * (z - v.minZ) / (v.maxZ - v.minZ) - 1)));
 		const build = (u) => withPositions(setup, ids, toZ(u));
-		const cost = (u) => sumSquares(evaluate(build(u), targets));
+		const cost = (u) => sumSquares(evaluate(build(u), targets).residuals);
 		const initial = variables.map((v) => toU(setup.optics.find((o) => o.id === v.opticId).z, v));
 		let best = {
 			u: initial,
@@ -28083,12 +28444,12 @@
 			}
 		}
 		const final = build(best.u);
-		const residuals = evaluate(final, targets);
+		const { residuals, tolerances } = evaluate(final, targets);
 		return {
 			setup: final,
 			cost: sumSquares(residuals),
 			residuals,
-			converged: residuals.every((r, i) => Math.abs(r) < (i < targets.length ? TOLERANCE[targets[i].kind] : OVERLAP_TOLERANCE))
+			converged: residuals.every((r, i) => Math.abs(r) < tolerances[i])
 		};
 	}
 	// src/pythonApi.ts
@@ -28169,27 +28530,43 @@
 			endZ: trace.endZ
 		};
 	}
+	function planeOf(plane) {
+		if (plane === void 0 || plane === "y" || plane === "x") return plane ?? "y";
+		throw new Error(`plane must be "x" or "y", not ${JSON.stringify(plane)}`);
+	}
+	const inPlane = (setup, plane) => projectToPlane(setup, planeOf(plane));
+	/** Where a Gaussian beam is round (w_x = w_y): crossing points, and stretches where it stays round. */
+	function roundCall(setup, sourceId, wavelengthNm) {
+		const endZ = defaultEndZ(setup);
+		const [y, x] = ["y", "x"].map((plane) => gaussianTrace(projectToPlane(setup, plane), sourceId, wavelengthNm, endZ));
+		return roundRegions(y, x);
+	}
 	const calls = {
 		/** Validates a setup and returns it as `serialiseSetup` writes it. */
 		canonical: (text) => serialiseSetup(parseSetup(text)),
-		warnings: (setup) => traceSetup(setup).warnings,
-		beamProfile,
-		gaussian,
-		focus: (setup, sourceId) => {
+		warnings: (setup, plane) => traceSetup(inPlane(setup, plane)).warnings,
+		beamProfile: (setup, sourceId, wavelengthNm, zs, plane) => beamProfile(inPlane(setup, plane), sourceId, wavelengthNm, zs),
+		gaussian: (setup, sourceId, wavelengthNm, plane) => gaussian(inPlane(setup, plane), sourceId, wavelengthNm),
+		focus: (setup, sourceId, plane) => {
 			if (source(setup, sourceId).kind === "gaussian") throw new Error(`Source "${sourceId}" is a Gaussian beam: use its waists, not focus`);
-			return focusPerWavelength(setup, sourceId);
+			return focusPerWavelength(inPlane(setup, plane), sourceId);
 		},
-		focusShift: (setup, sourceId, minNm, maxNm, steps) => focusShiftCurve(setup, sourceId, minNm, maxNm, steps),
-		screenSpots,
-		magnifications: (setup, sourceId) => Object.fromEntries(screenMagnifications(setup, sourceId)),
+		focusShift: (setup, sourceId, minNm, maxNm, steps, plane) => focusShiftCurve(inPlane(setup, plane), sourceId, minNm, maxNm, steps),
+		screenSpots: (setup, sourceId, screenId, plane) => screenSpots(inPlane(setup, plane), sourceId, screenId),
+		magnifications: (setup, sourceId, plane) => Object.fromEntries(screenMagnifications(inPlane(setup, plane), sourceId)),
+		round: roundCall,
 		solve: (setup, targets, variables) => {
+			for (const t of targets) {
+				const plane = t.plane;
+				if (plane !== void 0 && plane !== "x" && plane !== "y" && plane !== "both") throw new Error(`a target's plane must be "x", "y" or "both", not ${JSON.stringify(plane)}`);
+			}
 			const { setup: solved, ...rest } = solve(setup, targets, variables);
 			return {
 				setup: serialiseSetup(solved),
 				...rest
 			};
 		},
-		drawing,
+		drawing: (setup, endZ, plane) => drawing(inPlane(setup, plane), endZ),
 		wavelengthColour
 	};
 	/**

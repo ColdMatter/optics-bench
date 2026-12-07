@@ -1,9 +1,12 @@
 import { describe, expect, test } from 'vitest';
 import { hitTest, hoverLines, pick } from '../src/ui/bench/interact';
-import { measurementMarks } from '../src/ui/bench/draw';
+import { envelopeEdges, measurementMarks } from '../src/ui/bench/draw';
 import { traceGaussians } from '../src/engine/gaussian';
-import { fitAll, pan, toScreen, toWorld, zoomAbout, type View } from '../src/ui/bench/view';
+import { fitAll, fitAllPlanes, fitSplit, pan, toScreen, toWorld, zoomAbout, type View } from '../src/ui/bench/view';
+import { radiusAt } from '../src/engine/gaussian';
 import { catalogue } from '../src/ui/elements';
+import { readViewMode, saveViewMode, stripAt, stripsFor, VIEW_MODE_KEY, withView } from '../src/ui/bench/layout';
+import { projectToPlane } from '../src/engine/planes';
 import { traceSetup } from '../src/engine/trace';
 import type { Setup } from '../src/engine/types';
 
@@ -185,5 +188,144 @@ describe('hover readout', () => {
     const lines = linesAt(beam(0.1), 150);
     expect(lines[1]).toMatch(/\(unreliable: clipped\)$/);
     expect(lines.at(-1)).toBe('Tangential (meridional) rays only — sagittal focus not computed');
+  });
+});
+
+describe('two planes', () => {
+  const memory = (): Storage => {
+    const data = new Map<string, string>();
+    return {
+      getItem: (k) => data.get(k) ?? null,
+      setItem: (k, v) => void data.set(k, v),
+      removeItem: (k) => void data.delete(k),
+      clear: () => data.clear(),
+      key: () => null,
+      get length() {
+        return data.size;
+      },
+    };
+  };
+
+  test('view mode is remembered', () => {
+    const storage = memory();
+    expect(readViewMode(storage)).toBe('y');
+    saveViewMode('stacked', storage);
+    expect(storage.getItem(VIEW_MODE_KEY)).toBe('stacked');
+    expect(readViewMode(storage)).toBe('stacked');
+    storage.setItem(VIEW_MODE_KEY, 'sideways');
+    expect(readViewMode(storage)).toBe('y');
+    const throwing = { ...storage, getItem: () => { throw new Error('denied'); } } as Storage;
+    expect(readViewMode(throwing)).toBe('y');
+    expect(() => saveViewMode('x', { ...storage, setItem: () => { throw new Error('full'); } } as Storage)).not.toThrow();
+  });
+
+  test('stripsFor', () => {
+    const views = { y: view, x: { ...view, zMin: 0, zMax: 100, yMin: -1, yMax: 1 } };
+    const [single] = stripsFor('y', views, 800, 400);
+    expect(stripsFor('y', views, 800, 400)).toHaveLength(1);
+    expect(single!.plane).toBe('y');
+    expect([single!.topPx, single!.view.widthPx, single!.view.heightPx]).toEqual([0, 800, 400]);
+    expect(stripsFor('x', views, 800, 400)[0]!.plane).toBe('x');
+
+    const stacked = stripsFor('stacked', views, 800, 401);
+    expect(stacked.map((st) => st.plane)).toEqual(['y', 'x']);
+    expect(stacked.map((st) => st.topPx)).toEqual([0, 200]);
+    expect(stacked.map((st) => st.view.heightPx)).toEqual([200, 200]);
+    expect(stacked[1]!.view.zMin).toBe(stacked[0]!.view.zMin);
+    expect(stacked[1]!.view.zMax).toBe(stacked[0]!.view.zMax);
+    expect(stripAt(stacked, 50).plane).toBe('y');
+    expect(stripAt(stacked, 250).plane).toBe('x');
+    expect(stripAt(stacked, 9999).plane).toBe('x');
+
+    const split = stripsFor('split', views, 800, 400);
+    expect(split.map((st) => st.plane)).toEqual(['split']);
+  });
+
+  test('hover shows both planes when they differ', () => {
+    const s: Setup = {
+      version: 1,
+      sources: [{ kind: 'gaussian', id: 'g', label: 'S1', z: 0, y: 0, wavelengthsNm: [780], angleDeg: 0, waistRadiusMm: 1, waistZ: 0, m2: 1, xPlane: { waistRadiusMm: 0.3 } }],
+      optics: [],
+      glasses: {},
+    };
+    const traced = (plane: 'x' | 'y') => {
+      const p = projectToPlane(s, plane);
+      return traceGaussians(p, traceSetup(p).endZ);
+    };
+    const state = { setup: projectToPlane(s, 'x'), selectedId: null };
+    const lines = hoverLines(state, traced('x'), 0, 0.5, 'x', traced('y'));
+    expect(lines).toEqual(['z 0.00 mm   x 0.500 mm', 'S1 780 nm: w_y = 1.000 mm, w_x = 300 µm']);
+  });
+
+  test("no outline where the other plane's width is this plane's", () => {
+    // Round, through a lens decentred in y: the planes differ, the widths never do.
+    const s: Setup = {
+      version: 1,
+      sources: [{ kind: 'gaussian', id: 'g', label: 'S1', z: 0, y: 0, wavelengthsNm: [780], angleDeg: 0, waistRadiusMm: 1, waistZ: 0, m2: 1 }],
+      optics: [{ kind: 'ideal', id: 'l', label: 'L1', z: 100, decentreMm: 0.5, tiltDeg: 0, focalLengthMm: 100, apertureMm: 25 }],
+      glasses: {},
+    };
+    const [gy, gx] = (['y', 'x'] as const).map((plane) => traceGaussians(projectToPlane(s, plane), 300)[0]!);
+    expect(envelopeEdges(view, gx!, gy!)).toEqual([]);
+    expect(envelopeEdges(view, gy!).length).toBeGreaterThan(0);
+  });
+
+  test("the other plane's outline is drawn about this plane's centre line", () => {
+    // 2 mm above the axis in y and 3 mm to the side in x: in the side view the x outline must sit about y = 2.
+    const s: Setup = {
+      version: 1,
+      sources: [{ kind: 'gaussian', id: 'g', label: 'S1', z: 0, y: 2, wavelengthsNm: [780], angleDeg: 0, waistRadiusMm: 1, waistZ: 0, m2: 1, xPlane: { y: 3, waistRadiusMm: 0.3 } }],
+      optics: [],
+      glasses: {},
+    };
+    const [gy, gx] = (['y', 'x'] as const).map((plane) => traceGaussians(projectToPlane(s, plane), 100)[0]!);
+    const centres = envelopeEdges(view, gx!, gy!).flatMap(([upper, lower]) => upper.map((u, i) => toWorld(view, u[0], (u[1] + lower[i]![1]) / 2)[1]));
+    expect(centres.length).toBeGreaterThan(0);
+    for (const c of centres) expect(c).toBeCloseTo(2, 6);
+  });
+});
+
+describe('stacked layout', () => {
+  const elliptical: Setup = {
+    version: 1,
+    sources: [{ kind: 'gaussian', id: 'g', label: 'G', z: 0, y: 0, wavelengthsNm: [780], angleDeg: 0, waistRadiusMm: 1, waistZ: 0, m2: 1, xPlane: { waistRadiusMm: 0.1 } }],
+    optics: [{ kind: 'screen', id: 'scr', label: 'Scr', z: 200 }],
+    glasses: {},
+  };
+  const planes = Object.fromEntries(
+    (['y', 'x'] as const).map((plane) => {
+      const setup = projectToPlane(elliptical, plane);
+      const trace = traceSetup(setup);
+      return [plane, { setup, trace, gaussians: traceGaussians(setup, trace.endZ) }];
+    }),
+  ) as Parameters<typeof fitAllPlanes>[0]['planes'];
+
+  test('fitAllPlanes shares z and fits y and x separately', () => {
+    const views = fitAllPlanes({ planes }, 800, 200);
+    expect(views.x.zMin).toBe(views.y.zMin);
+    expect(views.x.zMax).toBe(views.y.zMax);
+    expect(views.x.yMax - views.x.yMin).toBeLessThan(views.y.yMax - views.y.yMin);
+    expect([views.x.widthPx, views.x.heightPx]).toEqual([800, 200]);
+  });
+
+  test("split view's transverse range is symmetric and covers both planes", () => {
+    const v = fitSplit({ planes }, 800, 400);
+    expect(v.yMin).toBe(-v.yMax);
+    for (let z = v.zMin; z <= v.zMax; z += (v.zMax - v.zMin) / 50) {
+      for (const g of [...planes.y.gaussians, ...planes.x.gaussians]) {
+        const w = radiusAt(g, z);
+        if (w !== null) expect(v.yMax).toBeGreaterThanOrEqual(w);
+      }
+    }
+  });
+
+  test('panning one strip pans both in z', () => {
+    const views = fitAllPlanes({ planes }, 800, 200);
+    const next = withView(views, 'x', pan(views.x, 40, 30));
+    expect(next.x.zMin).toBeCloseTo(views.x.zMin - 40 / (800 / (views.x.zMax - views.x.zMin)), 9);
+    expect(next.y.zMin).toBe(next.x.zMin);
+    expect(next.y.zMax).toBe(next.x.zMax);
+    expect(next.x.yMax).not.toBe(views.x.yMax);
+    expect([next.y.yMin, next.y.yMax]).toEqual([views.y.yMin, views.y.yMax]);
   });
 });

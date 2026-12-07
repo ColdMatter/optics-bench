@@ -1,7 +1,8 @@
 import { radiusAt, traceGaussian } from '../engine/gaussian';
-import { collimationError, solve, TOLERANCE, type SolveResult, type Target, type Variable } from '../engine/solver';
+import { planesIdentical, projectToPlane } from '../engine/planes';
+import { collimationError, solve, TOLERANCE, type PlaneChoice, type SolveResult, type Target, type Variable } from '../engine/solver';
 import { defaultEndZ, lookupFor } from '../engine/trace';
-import type { GaussianSource, Id, Optic, Setup } from '../engine/types';
+import type { GaussianSource, Id, Optic, Plane, Setup } from '../engine/types';
 import { formatFull, h, numberControl } from './controls';
 import type { FieldSpec } from './properties';
 import { formatLength } from './readouts';
@@ -13,7 +14,13 @@ const targetKindNames: Record<TargetKind, string> = {
   waistRadius: 'Final waist radius w₀',
   waistPosition: 'Final waist position',
   collimated: 'Collimated output',
+  round: 'Round at z (w_x = w_y)',
 };
+const planeNames: [PlaneChoice, string][] = [
+  ['y', 'y'],
+  ['x', 'x'],
+  ['both', 'both'],
+];
 
 interface TargetRow {
   kind: TargetKind;
@@ -22,6 +29,7 @@ interface TargetRow {
   wavelengthNm: number;
   z: number;
   radiusMm: number;
+  plane: PlaneChoice;
 }
 interface VariableRow {
   opticId: Id;
@@ -44,9 +52,12 @@ const mm = (v: number) => `${v.toFixed(3)} mm`;
 const isMovable = (o: Optic) => o.kind === 'lens' || o.kind === 'ideal' || o.kind === 'slm';
 const gaussianSources = (setup: Setup) => setup.sources.filter((s): s is GaussianSource => s.kind === 'gaussian');
 
-function toTarget(row: TargetRow): Target {
-  const base = { sourceId: row.sourceId, wavelengthNm: row.wavelengthNm };
+/** The solver's target for a row; a setup whose planes are identical has only y. */
+function toTarget(row: TargetRow, identical: boolean): Target {
+  const base = { sourceId: row.sourceId, wavelengthNm: row.wavelengthNm, ...(identical || row.plane === 'y' ? {} : { plane: row.plane }) };
   switch (row.kind) {
+    case 'round':
+      return { kind: 'round', sourceId: row.sourceId, wavelengthNm: row.wavelengthNm, z: row.z };
     case 'radiusAt':
       return { kind: 'radiusAt', ...base, z: row.z, radiusMm: row.radiusMm };
     case 'waistRadius':
@@ -58,12 +69,33 @@ function toTarget(row: TargetRow): Target {
   }
 }
 
-/** What the beam does at a target in `setup`, beside what was asked. */
-function achieved(setup: Setup, target: Target, labels: Map<Id, string>): string {
-  const source = gaussianSources(setup).find((s) => s.id === target.sourceId)!;
-  const endZ = Math.max(defaultEndZ(setup), 'z' in target ? target.z + Math.max(TAIL_MM, 0.1 * Math.abs(target.z)) : -Infinity);
-  const trace = traceGaussian(source, setup.optics, target.wavelengthNm, lookupFor(setup.glasses), endZ);
-  const head = `${source.label} ${target.wavelengthNm} nm`;
+function traceIn(setup: Setup, target: Target, plane: Plane) {
+  const projected = projectToPlane(setup, plane);
+  const source = gaussianSources(projected).find((s) => s.id === target.sourceId)!;
+  const endZ = Math.max(defaultEndZ(projected), 'z' in target ? target.z + Math.max(TAIL_MM, 0.1 * Math.abs(target.z)) : -Infinity);
+  return { source, projected, trace: traceGaussian(source, projected.optics, target.wavelengthNm, lookupFor(setup.glasses), endZ) };
+}
+
+/** What the beam does at a target in `setup`, beside what was asked: a line per plane the target names. */
+function achieved(setup: Setup, target: Target, labels: Map<Id, string>): string[] {
+  if (target.kind === 'round') {
+    const [y, x] = (['y', 'x'] as const).map((plane) => traceIn(setup, target, plane));
+    const head = `${y!.source.label} ${target.wavelengthNm} nm`;
+    for (const t of [y!, x!]) {
+      if (t.trace.centre.blockedBy !== null) return [`${head}: beam blocked at ${labels.get(t.trace.centre.blockedBy) ?? t.trace.centre.blockedBy}`];
+    }
+    const [wy, wx] = [radiusAt(y!.trace, target.z), radiusAt(x!.trace, target.z)];
+    if (wy === null || wx === null) return [`${head}: z = ${mm(target.z)} is not reached`];
+    return [`${head}: w_x ${formatLength(wx)}, w_y ${formatLength(wy)} at z = ${mm(target.z)}`];
+  }
+  const plane = target.plane ?? 'y';
+  const planes: Plane[] = plane === 'both' ? ['y', 'x'] : [plane];
+  return planes.map((p) => achievedIn(setup, target, p, labels, target.plane === undefined ? '' : ` (${p})`));
+}
+
+function achievedIn(setup: Setup, target: Exclude<Target, { kind: 'round' }>, plane: Plane, labels: Map<Id, string>, tag: string): string {
+  const { source, projected, trace } = traceIn(setup, target, plane);
+  const head = `${source.label} ${target.wavelengthNm} nm${tag}`;
   if (trace.centre.blockedBy !== null) return `${head}: beam blocked at ${labels.get(trace.centre.blockedBy) ?? trace.centre.blockedBy}`;
   const last = trace.waists[trace.waists.length - 1]!;
   const after = last.afterOpticId === null ? 'input waist' : `after ${labels.get(last.afterOpticId) ?? last.afterOpticId}`;
@@ -80,7 +112,7 @@ function achieved(setup: Setup, target: Target, labels: Map<Id, string>): string
         : `${head}: waist ${after} at z = ${mm(last.z)} (target ${mm(target.z)})`;
     case 'collimated': {
       const percent = (fraction: number) => `${formatFull(Number((100 * fraction).toPrecision(2)))} %`;
-      const error = Math.abs(collimationError(trace, setup));
+      const error = Math.abs(collimationError(trace, projected));
       const verdict = error < TOLERANCE.collimated ? 'collimated' : 'not collimated';
       return `${head}: ${verdict} ${after}; collimation error ${percent(error)} (tolerance ${percent(TOLERANCE.collimated)})`;
     }
@@ -140,6 +172,7 @@ export function createSolverPanel(el: HTMLElement, store: Store): { render(state
       wavelengthNm: source.wavelengthsNm[0]!,
       z: screen ? screen.z : Math.round(defaultEndZ(setup())),
       radiusMm: DEFAULT_RADIUS_MM,
+      plane: 'y',
     });
     notes = [];
     invalidate();
@@ -196,7 +229,8 @@ export function createSolverPanel(el: HTMLElement, store: Store): { render(state
     await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
     try {
       const current = setup();
-      const solverTargets = targets.map(toTarget);
+      const identical = planesIdentical(current);
+      const solverTargets = targets.map((t) => toTarget(t, identical));
       const result = solve(
         current,
         solverTargets,
@@ -207,7 +241,7 @@ export function createSolverPanel(el: HTMLElement, store: Store): { render(state
         forSetup: current,
         result,
         variables: variables.map((v) => ({ ...v })),
-        achieved: solverTargets.map((t) => achieved(result.setup, t, labels)),
+        achieved: solverTargets.flatMap((t) => achieved(result.setup, t, labels)),
       };
     } catch (e) {
       error = (e as Error).message;
@@ -285,7 +319,7 @@ export function createSolverPanel(el: HTMLElement, store: Store): { render(state
       });
       values.push(h('span', { class: 'muted' }, label), control.input, h('span', { class: 'unit' }, 'mm'), control.message);
     };
-    if (row.kind === 'radiusAt' || row.kind === 'waistPosition') valueInput('z', 'z', anyFinite);
+    if (row.kind === 'radiusAt' || row.kind === 'waistPosition' || row.kind === 'round') valueInput('z', 'z', anyFinite);
     if (row.kind === 'radiusAt') valueInput('w', 'radiusMm', positiveRadius);
     if (row.kind === 'waistRadius') valueInput('w₀', 'radiusMm', positiveRadius);
     const remove = h('button', { class: 'icon-btn', title: 'Remove this target', 'aria-label': 'Remove this target' }, '×');
@@ -294,7 +328,22 @@ export function createSolverPanel(el: HTMLElement, store: Store): { render(state
       invalidate();
       renderRows();
     });
-    return h('div', { class: 'solver-row' }, h('span', { class: 'row-tag' }, 'Target'), kind, sourceSelect, wavelength, ...values, remove);
+    // Which plane, only once the planes differ; a round target is about both by definition.
+    const plane =
+      planesIdentical(s) || row.kind === 'round'
+        ? []
+        : [
+            selectEl(
+              planeNames,
+              row.plane,
+              (v) => {
+                row.plane = v as PlaneChoice;
+                invalidate();
+              },
+              'Plane',
+            ),
+          ];
+    return h('div', { class: 'solver-row' }, h('span', { class: 'row-tag' }, 'Target'), kind, sourceSelect, wavelength, ...plane, ...values, remove);
   }
 
   function variableRow(row: VariableRow, index: number): HTMLElement {
@@ -438,6 +487,7 @@ export function createSolverPanel(el: HTMLElement, store: Store): { render(state
       const key = JSON.stringify([
         gaussianSources(s).map((g) => [g.id, g.label, g.wavelengthsNm]),
         s.optics.filter(isMovable).map((o) => [o.id, o.label]),
+        planesIdentical(s),
       ]);
       if (key === shapeKey) return;
       shapeKey = key;

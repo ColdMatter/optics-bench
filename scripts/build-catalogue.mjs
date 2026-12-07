@@ -10,7 +10,7 @@
 //
 // Every lens is read with the app's own .zmx parser. Its part number comes from the catalogue
 // record: the NAME line inside the .zmx is often a description. A lens is left out if the parser
-// rejects it (unsupported surface types such as toroidal, odd asphere or GRIN) or if it names a
+// rejects it (unsupported surface types such as odd asphere or GRIN, or a true toroid) or if it names a
 // glass that src/data/glasses.json lacks. The parts left out, and why, are listed in
 // scripts/vendor-cache/catalogue-skipped.txt.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -75,8 +75,10 @@ const skip = (part, reason, group) => {
 // whose file lists that catalogue means the crystal, which glasses.json lacks.
 const INFRARED_CLASHES = { BAF2: 'barium fluoride crystal (BAF2 in glasses.json is the CDGM glass)' };
 
+// Thorlabs' EFL per cylindrical part, which tests/catalogue.test.ts compares against our paraxial focal length.
+const cylindricalEfl = [];
 const records = readZmf(buf);
-for (const { part, data } of records) {
+for (const { part, efl, data } of records) {
   if (bundled.has(part)) {
     alreadyBundled++;
     continue;
@@ -102,10 +104,15 @@ for (const { part, data } of records) {
     continue;
   }
   lenses.push({ ...lens, partNumber: part, sourceRef: `https://www.thorlabs.com/item/${encodeURIComponent(part)}` });
+  if (lens.cylindrical) cylindricalEfl.push([part, efl]);
 }
 
 // One lens per line keeps diffs between catalogue versions readable.
 writeFileSync(outPath, `[\n${lenses.map((l) => JSON.stringify(l)).join(',\n')}\n]\n`);
+writeFileSync(
+  join(root, 'tests', 'fixtures', 'thorlabs-cylindrical-efl.json'),
+  `{\n${cylindricalEfl.map(([part, efl]) => `  ${JSON.stringify(part)}: ${efl}`).join(',\n')}\n}\n`,
+);
 mkdirSync(cacheDir, { recursive: true });
 writeFileSync(skippedPath, skipped.join('\n') + '\n');
 

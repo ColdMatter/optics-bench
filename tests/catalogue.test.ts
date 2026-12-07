@@ -2,6 +2,10 @@
 import { describe, expect, test } from 'vitest';
 import lensesJson from '../src/data/lenses.json';
 import drawingFocalLengths from './fixtures/thorlabs-drawing-focal-lengths.json';
+import cylindricalEfl from './fixtures/thorlabs-cylindrical-efl.json';
+import thorlabsCatalogue from '../src/data/thorlabs-catalogue.json';
+import { focusPerWavelength } from '../src/engine/focus';
+import { nominalFocalLengthMm } from '../src/ui/catalogue';
 import { focusShiftCurve } from '../src/engine/focus';
 import { makeGlassLookup } from '../src/engine/glass';
 import { lensAbcd } from '../src/engine/lens';
@@ -128,6 +132,40 @@ describe('Thorlabs focal-shift plots computed with legacy SF5', () => {
     test(`${part}: matches the plot with SF5 in place of N-SF5`, () => expectMatchesFocalShift(part, { 'N-SF5': 'SF5' }));
     test.skip(`${part}: shipped N-SF5 lens differs from the plot by ${mismatch}`, () => {});
   }
+});
+
+describe('cylindrical lenses', () => {
+  const byPart = new Map((thorlabsCatalogue as LensPrescription[]).map((p) => [p.partNumber, p]));
+
+  test('cylindrical parts are catalogued', () => {
+    for (const part of ['LJ1014L1-A', 'LK1002L1-A', 'ACY254-100-B', 'AYL108-B']) {
+      expect(byPart.get(part)?.cylindrical, part).toBe(true);
+    }
+  });
+
+  test('cylindrical focal lengths match Thorlabs', () => {
+    const efl = cylindricalEfl as Record<string, number>;
+    expect(Object.keys(efl).length).toBeGreaterThan(700);
+    const wrong = Object.entries(efl).flatMap(([part, f]) => {
+      const ours = nominalFocalLengthMm(byPart.get(part)!);
+      return Math.abs(ours / f - 1) <= 0.01 ? [] : [`${part}: ${ours.toFixed(3)} vs ${f}`];
+    });
+    expect(wrong).toEqual([]);
+  });
+
+  test('acylinders focus tightly', () => {
+    const acylinders = [...byPart.values()].filter((p) => /^AYL/.test(p.partNumber));
+    expect(acylinders.length).toBeGreaterThan(10);
+    for (const p of acylinders) {
+      const source: CollimatedSource = {
+        kind: 'collimated', id: 's', label: '', z: 0, y: 0, wavelengthsNm: [p.designWavelengthNm ?? 780],
+        widthMm: 0.8 * 2 * p.surfaces[0]!.semiDiameterMm, angleDeg: 0, rayCount: 21,
+      };
+      const setup: Setup = { version: 1, sources: [source], optics: [{ ...placed(p), z: 10 }], glasses: {} };
+      const rms = focusPerWavelength(setup, 's')[0]!.rmsAtBestMm;
+      expect(rms, p.partNumber).toBeLessThan(0.005);
+    }
+  });
 });
 
 describe('Optotune tunable lenses in the catalogue', () => {

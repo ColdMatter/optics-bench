@@ -1,6 +1,6 @@
 /** Exports: the bench as SVG or PNG, and the elements and readouts tables as CSV or Markdown. */
-import type { GaussianTrace, SetupTrace } from '../engine/types';
-import { drawBench } from './bench/draw';
+import type { GaussianTrace, Plane, SetupTrace } from '../engine/types';
+import { drawBench, drawSplitBench, type SplitHalf } from './bench/draw';
 import { SvgContext } from './bench/svg';
 import type { View } from './bench/view';
 import type { AppState } from './store';
@@ -71,11 +71,34 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-interface BenchPicture {
+/** One strip of the bench as drawn: its plane's setup, rays and beams, and the other plane's beams. */
+export interface PlaneStrip {
+  kind: 'plane';
   view: View;
+  topPx: number;
   state: AppState;
   trace: SetupTrace;
   gaussians: GaussianTrace[];
+  plane: Plane;
+  otherGaussians: GaussianTrace[];
+}
+
+/** The split view: y above the axis, x below. */
+export interface SplitStrip {
+  kind: 'split';
+  view: View;
+  topPx: number;
+  y: SplitHalf;
+  x: SplitHalf;
+}
+
+export type PictureStrip = PlaneStrip | SplitStrip;
+
+/** The bench as laid out on screen: one strip, or two stacked. */
+export interface BenchPicture {
+  strips: PictureStrip[];
+  widthPx: number;
+  heightPx: number;
   showRays: boolean;
   showGaussian: boolean;
 }
@@ -84,18 +107,24 @@ const EXPORT_BACKGROUND = '#ffffff';
 
 /** The bench as it is framed on screen, in the light theme on white, without hover or selection marks. */
 function drawPicture(ctx: CanvasRenderingContext2D, pixelRatio: number, p: BenchPicture): void {
-  drawBench(ctx, p.view, { ...p.state, selectedId: null }, p.trace, p.gaussians, {
-    showRays: p.showRays,
-    showGaussian: p.showGaussian,
-    hoverZ: null,
-    hoverId: null,
-    lightTheme: true,
-    pixelRatio,
-  });
+  const opts = { showRays: p.showRays, showGaussian: p.showGaussian, hoverZ: null, hoverId: null, lightTheme: true, pixelRatio };
+  for (const strip of p.strips) {
+    if (strip.kind === 'split') {
+      const unselected = (half: SplitHalf) => ({ ...half, state: { ...half.state, selectedId: null } });
+      drawSplitBench(ctx, strip.view, unselected(strip.y), unselected(strip.x), { ...opts, showRays: false });
+      continue;
+    }
+    drawBench(ctx, strip.view, { ...strip.state, selectedId: null }, strip.trace, strip.gaussians, {
+      ...opts,
+      plane: strip.plane,
+      otherGaussians: strip.otherGaussians,
+      ...(p.strips.length > 1 ? { topPx: strip.topPx } : {}),
+    });
+  }
 }
 
 export function benchSvg(p: BenchPicture): string {
-  const ctx = new SvgContext(p.view.widthPx, p.view.heightPx, EXPORT_BACKGROUND);
+  const ctx = new SvgContext(p.widthPx, p.heightPx, EXPORT_BACKGROUND);
   // SvgContext implements the part of the 2D context that drawBench uses.
   drawPicture(ctx as unknown as CanvasRenderingContext2D, 1, p);
   return ctx.toString();
@@ -104,8 +133,8 @@ export function benchSvg(p: BenchPicture): string {
 /** A PNG at `pixelRatio` device pixels per CSS pixel of the bench. */
 export function benchPng(p: BenchPicture, pixelRatio = 3): Promise<Blob> {
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(p.view.widthPx * pixelRatio));
-  canvas.height = Math.max(1, Math.round(p.view.heightPx * pixelRatio));
+  canvas.width = Math.max(1, Math.round(p.widthPx * pixelRatio));
+  canvas.height = Math.max(1, Math.round(p.heightPx * pixelRatio));
   const ctx = canvas.getContext('2d');
   if (!ctx) return Promise.reject(new Error('This browser cannot draw to a canvas'));
   drawPicture(ctx, pixelRatio, p);

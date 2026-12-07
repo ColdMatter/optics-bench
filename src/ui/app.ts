@@ -1,14 +1,16 @@
 import { traceGaussians } from '../engine/gaussian';
 import { parseSetup, serialiseSetup } from '../engine/io';
+import { planesIdentical, projectToPlane } from '../engine/planes';
 import { traceSetup } from '../engine/trace';
-import type { GaussianTrace, Setup, SetupTrace } from '../engine/types';
-import { drawBench } from './bench/draw';
+import type { GaussianTrace, Plane, Setup, SetupTrace, TraceWarning } from '../engine/types';
+import { drawBench, drawSplitBench } from './bench/draw';
 import { attachBenchInteraction, hoverLines, type BenchHover } from './bench/interact';
-import { fitAll, resize as resizeView, type View } from './bench/view';
+import { readViewMode, saveViewMode, stripAt, stripsFor, withView, type Strip, type ViewMode } from './bench/layout';
+import { fitAllPlanes, fitSplit, type View } from './bench/view';
 import { h, isTyping, pickFile } from './controls';
 import { examples } from './examples';
 import { insertElement, kindNames, newOptic, newSource, warningsByElement, type OpticKind, type SourceKind } from './elements';
-import { benchPng, benchSvg, copyText, toCsv, toMarkdown, type ExportTables } from './export';
+import { benchPng, benchSvg, copyText, toCsv, toMarkdown, type BenchPicture, type ExportTables, type PictureStrip } from './export';
 import { createPropertiesPanel } from './properties';
 import { readoutsExport } from './readouts';
 import type { AppState, Store } from './store';
@@ -19,9 +21,18 @@ export interface ViewToggles {
   showGaussian: boolean;
 }
 
-export interface TraceResults {
+/** One plane's projected setup, its rays and its Gaussian beams. */
+export interface PlaneResults {
+  setup: Setup;
   trace: SetupTrace;
   gaussians: GaussianTrace[];
+}
+
+/** Both planes; the top level is the y plane, as single-plane readers expect. */
+export interface TraceResults extends PlaneResults {
+  planes: Record<Plane, PlaneResults>;
+  /** The planes project to the same setup, so x is y and was traced once. */
+  identical: boolean;
 }
 
 export interface Frame extends TraceResults {
@@ -51,10 +62,34 @@ const SAVE_NAME = 'optics-setup.json';
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 const shortcut = (key: string, shift = false) => (isMac ? `${shift ? '⇧' : ''}⌘${key}` : `Ctrl+${shift ? 'Shift+' : ''}${key}`);
 
-function computeResults(setup: Setup): TraceResults {
+function planeResults(setup: Setup): PlaneResults {
   const trace = traceSetup(setup);
-  return { trace, gaussians: traceGaussians(setup, trace.endZ) };
+  return { setup, trace, gaussians: traceGaussians(setup, trace.endZ) };
 }
+
+export function computeResults(setup: Setup): TraceResults {
+  const identical = planesIdentical(setup);
+  const y = planeResults(projectToPlane(setup, 'y'));
+  const x = identical ? y : planeResults(projectToPlane(setup, 'x'));
+  return { ...y, planes: { y, x }, identical };
+}
+
+/** Trace warnings from both planes; x adds its own only when the planes differ. */
+function bothPlanesWarnings(r: TraceResults): TraceWarning[] {
+  return r.identical ? r.trace.warnings : [...r.planes.y.trace.warnings, ...r.planes.x.trace.warnings];
+}
+
+function emptyResults(setup: Setup): TraceResults {
+  const y: PlaneResults = { setup, trace: { sources: [], warnings: [], endZ: 0 }, gaussians: [] };
+  return { ...y, planes: { y, x: y }, identical: true };
+}
+
+const VIEW_MODE_NAMES: [ViewMode, string, string][] = [
+  ['y', 'Side · y', 'The side view: the y plane'],
+  ['x', 'Top · x', 'The top view: the x plane'],
+  ['stacked', 'Stacked', 'The side view above the top view, on one z axis'],
+  ['split', 'Split', 'The y plane above the axis and the x plane below it, beams only'],
+];
 
 interface MenuItem {
   label: string;
@@ -222,7 +257,7 @@ export function createApp(root: HTMLElement, store: Store): App {
   let catalogueAction = (_vendor?: string) => insertElement(store, newOptic('lens', store.get()));
 
   let resultsFor: Setup | null = null;
-  let cached: TraceResults = { trace: { sources: [], warnings: [], endZ: 0 }, gaussians: [] };
+  let cached: TraceResults = emptyResults(store.get().setup);
   const results = (): TraceResults => {
     const { setup } = store.get();
     if (setup !== resultsFor) {
@@ -231,11 +266,12 @@ export function createApp(root: HTMLElement, store: Store): App {
         cached = computeResults(setup);
       } catch (e) {
         console.error('Tracing failed', e);
-        cached = { trace: { sources: [], warnings: [], endZ: 0 }, gaussians: [] };
+        cached = emptyResults(setup);
       }
     }
     return cached;
   };
+  let viewMode: ViewMode = readViewMode();
 
   // Toolbar
   const addSource = (kind: SourceKind) => insertElement(store, newSource(kind, store.get()));
@@ -282,14 +318,17 @@ export function createApp(root: HTMLElement, store: Store): App {
 
   // Exports are named after the setup file.
   const exportName = (suffix: string, kind: FileKind) => `${fileName.replace(/\.json$/i, '')}${suffix}${kind.ext}`;
-  const picture = () => ({ view: getView(), state: store.get(), ...results(), ...toggles });
+  const picture = (): BenchPicture => {
+    const all = strips();
+    const last = all[all.length - 1]!;
+    return { strips: all.map(pictureStrip), widthPx: last.view.widthPx, heightPx: last.topPx + last.view.heightPx, ...toggles };
+  };
   const elementsTables = (): ExportTables => {
     const { setup } = store.get();
-    return elementsExport(setup, warningsByElement(setup, results().trace.warnings));
+    return elementsExport(setup, warningsByElement(setup, bothPlanesWarnings(results())));
   };
   const readoutsTables = (): ExportTables => {
-    const { trace, gaussians } = results();
-    return readoutsExport(store.get().setup, trace, gaussians);
+    return readoutsExport(store.get().setup, results());
   };
   const imageMenu = menuButton('Export image', [
     { label: 'SVG (vector)…', action: () => void saveFile(exportName('', SVG_FILE), benchSvg(picture()), SVG_FILE) },
@@ -322,6 +361,8 @@ export function createApp(root: HTMLElement, store: Store): App {
     b.addEventListener('click', () => {
       const next = { ...toggles, [key]: !toggles[key] };
       if (!next.showRays && !next.showGaussian) return;
+      // Split draws beams only, so they stay on there.
+      if (viewMode === 'split' && !next.showGaussian) return;
       toggles = next;
       for (const fn of [...toggleListeners]) fn(toggles);
       requestFrame();
@@ -332,6 +373,22 @@ export function createApp(root: HTMLElement, store: Store): App {
   fitButton.addEventListener('click', () => fitView());
   const raysToggle = toggleButton('Rays', 'showRays');
   const gaussianToggle = toggleButton('Gaussian', 'showGaussian');
+  const viewButtons = VIEW_MODE_NAMES.map(([mode, label, title]) => {
+    const b = h('button', { class: 'toggle', 'aria-pressed': String(viewMode === mode), title }, label);
+    b.addEventListener('click', () => {
+      if (viewMode === mode) return;
+      viewMode = mode;
+      saveViewMode(mode);
+      hover = null;
+      if (mode === 'split' && !toggles.showGaussian) {
+        toggles = { ...toggles, showGaussian: true };
+        for (const fn of [...toggleListeners]) fn(toggles);
+      }
+      fitView();
+      requestFrame();
+    });
+    return [mode, b] as const;
+  });
 
   const toolbar = h(
     'header',
@@ -352,8 +409,19 @@ export function createApp(root: HTMLElement, store: Store): App {
     h('span', { class: 'spacer' }),
     fitButton,
     h('span', { class: 'sep' }),
-    h('span', { class: 'toolbar-label' }, 'Show'),
-    h('div', { class: 'segmented', role: 'group', 'aria-label': 'Show' }, raysToggle, gaussianToggle),
+    h(
+      'div',
+      { class: 'toolbar-group' },
+      h('span', { class: 'toolbar-label' }, 'Show'),
+      h('div', { class: 'segmented', role: 'group', 'aria-label': 'Show' }, raysToggle, gaussianToggle),
+    ),
+    h('span', { class: 'sep' }),
+    h(
+      'div',
+      { class: 'toolbar-group' },
+      h('span', { class: 'toolbar-label' }, 'View'),
+      h('div', { class: 'segmented', role: 'group', 'aria-label': 'View' }, ...viewButtons.map(([, b]) => b)),
+    ),
   );
 
   // Panels
@@ -374,7 +442,7 @@ export function createApp(root: HTMLElement, store: Store): App {
     h('div', { class: 'app' }, toolbar, bench, elements.section, properties.section, readouts.section, solver.section),
   );
 
-  const table = createElementsTable(elements.body, store);
+  const table = createElementsTable(elements.body, store, () => viewMode);
   const props = createPropertiesPanel(properties.body, store);
 
   // Frame loop
@@ -390,7 +458,7 @@ export function createApp(root: HTMLElement, store: Store): App {
     pending = false;
     const state = store.get();
     const frame: Frame = { state, toggles, ...results() };
-    const warnings = warningsByElement(state.setup, frame.trace.warnings);
+    const warnings = warningsByElement(state.setup, bothPlanesWarnings(frame));
     table.render(state, warnings);
     props.render(state, warnings);
     undoButton.disabled = !store.canUndo();
@@ -399,6 +467,9 @@ export function createApp(root: HTMLElement, store: Store): App {
     redoButton.title = store.canRedo() ? `Redo ${store.redoLabel()} (${shortcut('Z', true)})` : 'Nothing to redo';
     raysToggle.setAttribute('aria-pressed', String(toggles.showRays));
     gaussianToggle.setAttribute('aria-pressed', String(toggles.showGaussian));
+    for (const [mode, b] of viewButtons) b.setAttribute('aria-pressed', String(viewMode === mode));
+    raysToggle.disabled = viewMode === 'split';
+    raysToggle.title = viewMode === 'split' ? "Rays aren't drawn in Split view: rays crossing the axis would read wrongly" : '';
     drawBenchNow();
     for (const fn of [...frameListeners]) fn(frame);
   }
@@ -406,22 +477,43 @@ export function createApp(root: HTMLElement, store: Store): App {
 
   // Bench: the view and hover change far more often than the setup, so they redraw only the canvas.
   const benchCtx = benchCanvas.getContext('2d');
-  let view: View | null = null;
+  // Each plane keeps its own view; a layout's strips are sized from them.
+  const views: Record<Plane, View | null> = { y: null, x: null };
   let hover: BenchHover | null = null;
   let benchDrawPending: number | null = null;
   const benchSize = (): [number, number] => [bench.clientWidth, bench.clientHeight];
+  /** The height of one strip in the current layout. */
+  const stripHeight = (height: number) => (viewMode === 'stacked' ? Math.max(1, Math.floor(height / 2)) : height);
+  /** Fits both planes' views to the current layout. */
+  function fitViews() {
+    const [width, height] = benchSize();
+    const [w, h] = [Math.max(width, 1), Math.max(height, 1)];
+    const fitted = fitAllPlanes(results(), w, stripHeight(h));
+    const y = viewMode === 'split' ? fitSplit(results(), w, h) : fitted.y;
+    views.y = y;
+    views.x = { ...fitted.x, zMin: y.zMin, zMax: y.zMax };
+  }
   function fitView() {
-    const { trace, gaussians } = results();
-    view = fitAll(store.get().setup, trace, ...benchSize(), gaussians);
+    fitViews();
     requestBenchDraw();
   }
-  const getView = (): View => {
+  const planeView = (plane: Plane): View => {
+    const v = views[plane];
+    if (!v || v.widthPx < 2 || v.heightPx < 2) fitViews();
+    return views[plane]!;
+  };
+  const strips = (): Strip[] => {
     const [width, height] = benchSize();
-    if (!view || view.widthPx < 2 || view.heightPx < 2) {
-      const { trace, gaussians } = results();
-      view = fitAll(store.get().setup, trace, width, height, gaussians);
-    } else if (view.widthPx !== width || view.heightPx !== height) view = resizeView(view, width, height);
-    return view;
+    return stripsFor(viewMode, { y: planeView('y'), x: planeView('x') }, Math.max(width, 1), Math.max(height, 1));
+  };
+  /** What a strip draws: one plane with the other's beams as outlines, or both halves of the split view. */
+  const pictureStrip = (strip: Strip): PictureStrip => {
+    const r = results();
+    const half = (plane: Plane) => ({ state: { ...store.get(), setup: r.planes[plane].setup }, trace: r.planes[plane].trace, gaussians: r.planes[plane].gaussians });
+    if (strip.plane === 'split') return { kind: 'split', view: strip.view, topPx: strip.topPx, y: half('y'), x: half('x') };
+    const plane = strip.plane;
+    const otherGaussians = r.identical ? [] : r.planes[plane === 'y' ? 'x' : 'y'].gaussians;
+    return { kind: 'plane', view: strip.view, topPx: strip.topPx, ...half(plane), plane, otherGaussians };
   };
   /** Matches the canvas's pixel size to its CSS size and the device pixel ratio; true if it changed. */
   const syncCanvasSize = (): boolean => {
@@ -438,7 +530,10 @@ export function createApp(root: HTMLElement, store: Store): App {
       benchTooltip.hidden = true;
       return;
     }
-    const lines = hoverLines(store.get(), results().gaussians, hover.z, hover.y);
+    const r = results();
+    const plane = hover.plane;
+    const other = r.identical ? [] : r.planes[plane === 'y' ? 'x' : 'y'].gaussians;
+    const lines = hoverLines({ ...store.get(), setup: r.planes[plane].setup }, r.planes[plane].gaussians, hover.z, hover.y, plane, other);
     benchTooltip.replaceChildren(...lines.map((line, i) => h('div', { class: i === 0 ? 'pos' : '' }, line)));
     benchTooltip.hidden = false;
     const [width, height] = benchSize();
@@ -452,12 +547,26 @@ export function createApp(root: HTMLElement, store: Store): App {
     benchDrawPending = null;
     if (!benchCtx) return;
     syncCanvasSize();
-    const { trace, gaussians } = results();
-    drawBench(benchCtx, getView(), store.get(), trace, gaussians, {
+    const all = strips();
+    const opts = {
       ...toggles,
       hoverZ: hover?.z ?? null,
       hoverId: hover?.id ?? null,
-    });
+      pixelRatio: benchCanvas.width / Math.max(bench.clientWidth, 1),
+    };
+    for (const strip of all) {
+      const drawn = pictureStrip(strip);
+      if (drawn.kind === 'split') {
+        drawSplitBench(benchCtx, drawn.view, drawn.y, drawn.x, { ...opts, showRays: false });
+        continue;
+      }
+      drawBench(benchCtx, drawn.view, drawn.state, drawn.trace, drawn.gaussians, {
+        ...opts,
+        plane: drawn.plane,
+        otherGaussians: drawn.otherGaussians,
+        ...(all.length > 1 ? { topPx: drawn.topPx } : {}),
+      });
+    }
     renderTooltip();
   }
   function requestBenchDraw() {
@@ -466,10 +575,14 @@ export function createApp(root: HTMLElement, store: Store): App {
   attachBenchInteraction(
     benchCanvas,
     store,
-    getView,
-    (v) => {
-      view = v;
-      requestBenchDraw();
+    {
+      stripAt: (py) => stripAt(strips(), py),
+      setView(plane, v) {
+        const next = withView({ y: planeView('y'), x: planeView('x') }, plane, v);
+        views.y = next.y;
+        views.x = next.x;
+        requestBenchDraw();
+      },
     },
     {
       onHover(next) {

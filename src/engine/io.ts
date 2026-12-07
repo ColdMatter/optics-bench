@@ -10,7 +10,9 @@ import type {
   PrescriptionSurface,
   Setup,
   Source,
+  XPlane,
 } from './types';
+import { LINKABLE_KEYS } from './planes';
 
 export class SetupFormatError extends Error {
   constructor(message: string) {
@@ -23,16 +25,59 @@ export function newId(): Id {
   return crypto.randomUUID().slice(0, 8);
 }
 
-/** Highest file version `parseSetup` reads. Version 2 adds `measurements`; a setup without any is still written as 1. */
-export const MAX_FILE_VERSION = 2;
-
-export function serialiseSetup(setup: Setup): string {
-  const { measurements, ...rest } = setup;
-  const out = measurements?.length ? { ...rest, version: 2, measurements } : { ...rest, version: 1 };
-  return JSON.stringify(out, null, 2);
-}
+/**
+ * Highest file version `parseSetup` reads. Version 2 adds `measurements`, version 3 the x plane; a setup is
+ * written at the lowest version that holds it, so older builds still open what they can read in full.
+ */
+export const MAX_FILE_VERSION = 3;
 
 type Obj = Record<string, unknown>;
+
+/** x-plane positions and the SLM phase, by in-memory key, as the file names them. */
+const X_FILE_KEYS = { y: 'x', angleDeg: 'angleXDeg', decentreMm: 'decentreXMm', phase: 'phaseX' } as const;
+
+/** Whether a prescription differs between the planes: cylindrical, or with a rectangular aperture. */
+export const prescriptionHasTwoPlanes = (p: LensPrescription): boolean =>
+  p.cylindrical === true || p.surfaces.some((t) => t.semiDiameterXMm !== undefined);
+
+/** Whether the setup uses anything a version 1 or 2 file can't hold. */
+export function needsTwoPlanes(setup: Setup): boolean {
+  return [...setup.sources, ...setup.optics].some((e) => {
+    const bag = e as unknown as Obj;
+    if (bag.xPlane && Object.keys(bag.xPlane).length) return true;
+    if (bag.focalLengthMm === Infinity || bag.diameterMm === Infinity) return true;
+    if (e.kind !== 'lens') return false;
+    return e.rotationDeg !== undefined || prescriptionHasTwoPlanes(e.prescription);
+  });
+}
+
+const fileNumber = (v: unknown) => (v === Infinity ? null : v);
+
+function elementToFile(e: Source | Optic): Obj {
+  const { xPlane, ...rest } = e as unknown as Obj & { xPlane?: XPlane };
+  const out: Obj = { ...rest };
+  for (const key of LINKABLE_KEYS) {
+    if (!(key in out)) continue;
+    out[key] = xPlane && key in xPlane ? { x: fileNumber(xPlane[key]), y: fileNumber(out[key]) } : fileNumber(out[key]);
+  }
+  for (const [key, fileKey] of Object.entries(X_FILE_KEYS)) {
+    if (xPlane && key in xPlane) out[fileKey] = xPlane[key as keyof XPlane];
+  }
+  return out;
+}
+
+export function serialiseSetup(setup: Setup): string {
+  const { measurements, sources, optics, ...rest } = setup;
+  const version = needsTwoPlanes(setup) ? 3 : measurements?.length ? 2 : 1;
+  const out = {
+    ...rest,
+    version,
+    sources: sources.map(elementToFile),
+    optics: optics.map(elementToFile),
+    ...(measurements?.length ? { measurements } : {}),
+  };
+  return JSON.stringify(out, null, 2);
+}
 
 const fail = (path: string, expected: string): never => {
   throw new SetupFormatError(`${path}: ${expected}`);
@@ -96,6 +141,36 @@ function oneOf<T extends string>(v: unknown, path: string, options: readonly T[]
   return v as T;
 }
 
+/**
+ * A linkable field: a value for both planes, or `{ x, y }`. Where `none` is given, null means none
+ * (Infinity in memory) and `none` is the message when neither plane has a finite value.
+ */
+function linkable<T = number>(o: Obj, key: string, path: string, read: (v: unknown, path: string) => T, none?: string): { y: T; x?: T } {
+  const p = at(path, key);
+  const v = o[key];
+  const one = (u: unknown, pp: string): T => (u === null && none ? (Infinity as T) : read(u, pp));
+  if (typeof v === 'object' && v !== null && !Array.isArray(v)) {
+    const both = v as Obj;
+    const y = one(both.y, `${p}.y`);
+    const x = one(both.x, `${p}.x`);
+    if (none && y === Infinity && x === Infinity) fail(p, none);
+    return { y, x };
+  }
+  if (v === null && none) fail(p, none);
+  return { y: read(v, p) };
+}
+
+/** Builds `xPlane` from the linkable values read and the file's x fields; undefined when nothing differs. */
+function xPlaneOf(o: Obj, path: string, linked: Record<string, { x?: unknown }>, readPhase?: (v: unknown, path: string) => PhaseTerm[]): { xPlane?: XPlane } {
+  const x: Obj = {};
+  for (const [key, value] of Object.entries(linked)) if (value.x !== undefined) x[key] = value.x;
+  if ('y' in o && o.x !== undefined) x.y = num(o.x, at(path, 'x'));
+  if ('angleDeg' in o && o.angleXDeg !== undefined) x.angleDeg = num(o.angleXDeg, at(path, 'angleXDeg'));
+  if ('decentreMm' in o && o.decentreXMm !== undefined) x.decentreMm = num(o.decentreXMm, at(path, 'decentreXMm'));
+  if (readPhase && o.phaseX !== undefined) x.phase = readPhase(o.phaseX, at(path, 'phaseX'));
+  return Object.keys(x).length ? { xPlane: x as XPlane } : {};
+}
+
 function readPlaced(o: Obj, path: string) {
   return {
     id: nonEmptyStr(o.id, at(path, 'id')),
@@ -119,29 +194,33 @@ function readSource(v: unknown, path: string): Source {
   base.wavelengthsNm.forEach((w, i) => positive(w, `${at(path, 'wavelengthsNm')}[${i}]`));
   const rayCount = () => byRule(numberRules.count)(o.rayCount, at(path, 'rayCount'));
   if (kind === 'point') {
-    const cone = o.coneHalfAngleDeg;
-    const coneHalfAngleDeg =
-      cone === 'fill'
-        ? 'fill'
-        : numWhere(cone, at(path, 'coneHalfAngleDeg'), numberRules.cone.ok, `"fill" or ${numberRules.cone.expected}`);
-    return { ...base, kind, coneHalfAngleDeg, rayCount: rayCount() };
+    const readCone = (cone: unknown, p: string): number | 'fill' =>
+      cone === 'fill' ? 'fill' : numWhere(cone, p, numberRules.cone.ok, `"fill" or ${numberRules.cone.expected}`);
+    const cone = linkable(o, 'coneHalfAngleDeg', path, readCone);
+    return { ...base, kind, coneHalfAngleDeg: cone.y, rayCount: rayCount(), ...xPlaneOf(o, path, { coneHalfAngleDeg: cone }) };
   }
   if (kind === 'collimated') {
+    const width = linkable(o, 'widthMm', path, nonNegative);
     return {
       ...base,
       kind,
-      widthMm: nonNegative(o.widthMm, at(path, 'widthMm')),
+      widthMm: width.y,
       angleDeg: num(o.angleDeg, at(path, 'angleDeg')),
       rayCount: rayCount(),
+      ...xPlaneOf(o, path, { widthMm: width }),
     };
   }
+  const waistRadiusMm = linkable(o, 'waistRadiusMm', path, positive);
+  const waistZ = linkable(o, 'waistZ', path, num);
+  const m2 = linkable(o, 'm2', path, byRule(numberRules.m2));
   return {
     ...base,
     kind,
     angleDeg: num(o.angleDeg, at(path, 'angleDeg')),
-    waistRadiusMm: positive(o.waistRadiusMm, at(path, 'waistRadiusMm')),
-    waistZ: num(o.waistZ, at(path, 'waistZ')),
-    m2: byRule(numberRules.m2)(o.m2, at(path, 'm2')),
+    waistRadiusMm: waistRadiusMm.y,
+    waistZ: waistZ.y,
+    m2: m2.y,
+    ...xPlaneOf(o, path, { waistRadiusMm, waistZ, m2 }),
   };
 }
 
@@ -156,6 +235,7 @@ function readSurface(v: unknown, path: string, last: boolean): PrescriptionSurfa
     conic: num(o.conic, at(path, 'conic')),
     asphere: numArr(o.asphere, at(path, 'asphere')),
     semiDiameterMm: positive(o.semiDiameterMm, at(path, 'semiDiameterMm')),
+    ...(o.semiDiameterXMm === undefined ? {} : { semiDiameterXMm: positive(o.semiDiameterXMm, at(path, 'semiDiameterXMm')) }),
     thicknessToNextMm: nonNegative(o.thicknessToNextMm, at(path, 'thicknessToNextMm')),
     glassAfter,
   };
@@ -167,8 +247,10 @@ export function readPrescription(v: unknown, path: string): LensPrescription {
   const surfaces = arr(o.surfaces, surfacesPath);
   if (surfaces.length < 2) fail(surfacesPath, 'expected at least 2 surfaces');
   const design = o.designWavelengthNm === undefined ? {} : { designWavelengthNm: positive(o.designWavelengthNm, at(path, 'designWavelengthNm')) };
+  if (o.cylindrical !== undefined && o.cylindrical !== true) fail(at(path, 'cylindrical'), 'expected true, or no field');
   return {
     ...design,
+    ...(o.cylindrical === true ? { cylindrical: true as const } : {}),
     partNumber: nonEmptyStr(o.partNumber, at(path, 'partNumber')),
     vendor: str(o.vendor, at(path, 'vendor')),
     source: oneOf(o.source, at(path, 'source'), ['zmx', 'drawing'] as const),
@@ -218,39 +300,55 @@ function readOptic(v: unknown, path: string): Optic {
     return { kind, id: nonEmptyStr(o.id, at(path, 'id')), label: str(o.label, at(path, 'label')), z: num(o.z, at(path, 'z')) };
   }
   if (kind === 'aperture') {
+    const diameter = linkable(o, 'diameterMm', path, positive, 'expected a finite diameter in at least one plane');
     const aperture: Aperture = {
       kind,
       id: nonEmptyStr(o.id, at(path, 'id')),
       label: str(o.label, at(path, 'label')),
       z: num(o.z, at(path, 'z')),
       decentreMm: num(o.decentreMm, at(path, 'decentreMm')),
-      diameterMm: positive(o.diameterMm, at(path, 'diameterMm')),
+      diameterMm: diameter.y,
+      ...xPlaneOf(o, path, { diameterMm: diameter }),
     };
     return aperture;
   }
   const placed = readPlaced(o, path);
   if (kind === 'lens') {
     if (typeof o.flipped !== 'boolean') fail(at(path, 'flipped'), 'expected true or false');
+    const rotation = o.rotationDeg === undefined ? 0 : o.rotationDeg;
+    if (rotation !== 0 && rotation !== 90) fail(at(path, 'rotationDeg'), 'expected 0 or 90');
     const prescription = readPrescription(o.prescription, at(path, 'prescription'));
-    const lens = { ...placed, kind, prescription, flipped: o.flipped as boolean };
-    return o.tuning === undefined ? lens : { ...lens, tuning: readTuning(o.tuning, at(path, 'tuning'), prescription) };
-  }
-  if (kind === 'ideal') {
     return {
       ...placed,
       kind,
-      focalLengthMm: nonZero(o.focalLengthMm, at(path, 'focalLengthMm')),
-      apertureMm: positive(o.apertureMm, at(path, 'apertureMm')),
+      prescription,
+      flipped: o.flipped as boolean,
+      ...(rotation === 90 ? { rotationDeg: 90 as const } : {}),
+      ...(o.tuning === undefined ? {} : { tuning: readTuning(o.tuning, at(path, 'tuning'), prescription) }),
+      ...xPlaneOf(o, path, {}),
     };
   }
-  const phasePath = at(path, 'phase');
+  if (kind === 'ideal') {
+    const focal = linkable(o, 'focalLengthMm', path, nonZero, 'expected power in at least one plane');
+    const aperture = linkable(o, 'apertureMm', path, positive);
+    return {
+      ...placed,
+      kind,
+      focalLengthMm: focal.y,
+      apertureMm: aperture.y,
+      ...xPlaneOf(o, path, { focalLengthMm: focal, apertureMm: aperture }),
+    };
+  }
+  const readPhase = (v: unknown, p: string) => arr(v, p).map((t, i) => readPhaseTerm(t, `${p}[${i}]`));
+  const aperture = linkable(o, 'apertureMm', path, positive);
   return {
     ...placed,
     kind,
-    apertureMm: positive(o.apertureMm, at(path, 'apertureMm')),
+    apertureMm: aperture.y,
     pixelPitchUm: positive(o.pixelPitchUm, at(path, 'pixelPitchUm')),
     designWavelengthNm: positive(o.designWavelengthNm, at(path, 'designWavelengthNm')),
-    phase: arr(o.phase, phasePath).map((t, i) => readPhaseTerm(t, `${phasePath}[${i}]`)),
+    phase: readPhase(o.phase, at(path, 'phase')),
+    ...xPlaneOf(o, path, { apertureMm: aperture }, readPhase),
   };
 }
 
@@ -295,7 +393,7 @@ export function parseSetup(text: string): Setup {
   if (typeof root.version === 'number' && root.version > MAX_FILE_VERSION) {
     throw new SetupFormatError(`version: ${root.version} was made by a newer version of this simulator`);
   }
-  if (root.version !== 1 && root.version !== 2) fail('version', 'expected 1 or 2');
+  if (root.version !== 1 && root.version !== 2 && root.version !== 3) fail('version', 'expected 1, 2 or 3');
   const sources = arr(root.sources, 'sources').map((s, i) => readSource(s, `sources[${i}]`));
   const optics = arr(root.optics, 'optics').map((o, i) => readOptic(o, `optics[${i}]`));
   const glassObj = obj(root.glasses, 'glasses');

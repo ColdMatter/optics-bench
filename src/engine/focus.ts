@@ -1,8 +1,17 @@
 import { radiusAt, traceGaussian } from './gaussian';
 import { flipPrescription, lensAbcd, lensThickness } from './lens';
-import { opticExtent } from './optic';
+import { hasPower, opticExtent } from './optic';
 import { defaultEndZ, launchRays, lookupFor, sortedByAxialStart, traceRayCollecting } from './trace';
 import type { CatalogueLens, GlassData, GlassLookup, Id, Optic, Ray, Screen, Setup, Source, SourceTrace } from './types';
+
+/** Off axis: the source is raised or angled, or a decentred or tilted optic lies in its path. */
+export function isOffAxis(setup: Setup, source: Source): boolean {
+  if (source.y !== 0) return true;
+  if (source.kind !== 'point' && source.angleDeg !== 0) return true;
+  return setup.optics.some(
+    (o) => hasPower(o) && opticExtent(o)[0] >= source.z && 'tiltDeg' in o && (o.decentreMm !== 0 || o.tiltDeg !== 0),
+  );
+}
 
 export interface FocusResult {
   wavelengthNm: number;

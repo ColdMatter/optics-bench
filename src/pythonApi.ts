@@ -3,12 +3,13 @@
 // so the setup a notebook computes with goes through the same parseSetup and engine code as the app.
 import { wavelengthColour } from './ui/colours';
 import { focusPerWavelength, focusShiftCurve, screenMagnifications, screenStats } from './engine/focus';
-import { radiusAt, traceGaussian } from './engine/gaussian';
+import { radiusAt, roundRegions, traceGaussian } from './engine/gaussian';
 import { parseSetup, serialiseSetup } from './engine/io';
 import { opticExtent } from './engine/optic';
+import { projectToPlane } from './engine/planes';
 import { solve, type Target, type Variable } from './engine/solver';
 import { defaultEndZ, lookupFor, traceSetup } from './engine/trace';
-import type { GaussianSource, GaussianTrace, Id, Setup, Source } from './engine/types';
+import type { GaussianSource, GaussianTrace, Id, Plane, Setup, Source } from './engine/types';
 
 // The solver's time limit reads performance.now(), which an embedded V8 doesn't provide.
 (globalThis as { performance?: { now(): number } }).performance ??= { now: () => Date.now() };
@@ -81,26 +82,48 @@ function drawing(setup: Setup, endZ: number | null) {
   return { optics, rays, beams, endZ: trace.endZ };
 }
 
+function planeOf(plane: unknown): Plane {
+  if (plane === undefined || plane === 'y' || plane === 'x') return plane ?? 'y';
+  throw new Error(`plane must be "x" or "y", not ${JSON.stringify(plane)}`);
+}
+const inPlane = (setup: Setup, plane: unknown) => projectToPlane(setup, planeOf(plane));
+
+/** Where a Gaussian beam is round (w_x = w_y): crossing points, and stretches where it stays round. */
+function roundCall(setup: Setup, sourceId: Id, wavelengthNm: number) {
+  const endZ = defaultEndZ(setup);
+  const [y, x] = (['y', 'x'] as const).map((plane) => gaussianTrace(projectToPlane(setup, plane), sourceId, wavelengthNm, endZ));
+  return roundRegions(y!, x!);
+}
+
+// Every call that reads a setup takes a trailing plane ('y' when absent) and runs on that plane's projection.
 const calls = {
   /** Validates a setup and returns it as `serialiseSetup` writes it. */
   canonical: (text: string) => serialiseSetup(parseSetup(text)),
-  warnings: (setup: Setup) => traceSetup(setup).warnings,
-  beamProfile,
-  gaussian,
-  focus: (setup: Setup, sourceId: Id) => {
+  warnings: (setup: Setup, plane?: Plane) => traceSetup(inPlane(setup, plane)).warnings,
+  beamProfile: (setup: Setup, sourceId: Id, wavelengthNm: number, zs: number[], plane?: Plane) =>
+    beamProfile(inPlane(setup, plane), sourceId, wavelengthNm, zs),
+  gaussian: (setup: Setup, sourceId: Id, wavelengthNm: number, plane?: Plane) => gaussian(inPlane(setup, plane), sourceId, wavelengthNm),
+  focus: (setup: Setup, sourceId: Id, plane?: Plane) => {
     const s = source(setup, sourceId);
     if (s.kind === 'gaussian') throw new Error(`Source "${sourceId}" is a Gaussian beam: use its waists, not focus`);
-    return focusPerWavelength(setup, sourceId);
+    return focusPerWavelength(inPlane(setup, plane), sourceId);
   },
-  focusShift: (setup: Setup, sourceId: Id, minNm: number, maxNm: number, steps: number) =>
-    focusShiftCurve(setup, sourceId, minNm, maxNm, steps),
-  screenSpots,
-  magnifications: (setup: Setup, sourceId: Id) => Object.fromEntries(screenMagnifications(setup, sourceId)),
+  focusShift: (setup: Setup, sourceId: Id, minNm: number, maxNm: number, steps: number, plane?: Plane) =>
+    focusShiftCurve(inPlane(setup, plane), sourceId, minNm, maxNm, steps),
+  screenSpots: (setup: Setup, sourceId: Id, screenId: Id, plane?: Plane) => screenSpots(inPlane(setup, plane), sourceId, screenId),
+  magnifications: (setup: Setup, sourceId: Id, plane?: Plane) => Object.fromEntries(screenMagnifications(inPlane(setup, plane), sourceId)),
+  round: roundCall,
   solve: (setup: Setup, targets: Target[], variables: Variable[]) => {
+    for (const t of targets) {
+      const plane = (t as { plane?: unknown }).plane;
+      if (plane !== undefined && plane !== 'x' && plane !== 'y' && plane !== 'both') {
+        throw new Error(`a target's plane must be "x", "y" or "both", not ${JSON.stringify(plane)}`);
+      }
+    }
     const { setup: solved, ...rest } = solve(setup, targets, variables);
     return { setup: serialiseSetup(solved), ...rest };
   },
-  drawing,
+  drawing: (setup: Setup, endZ: number | null, plane?: Plane) => drawing(inPlane(setup, plane), endZ),
   wavelengthColour,
 };
 

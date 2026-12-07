@@ -130,6 +130,14 @@ describe('autosave', () => {
     expect(loadAutosave(storage)).toEqual(initial);
   });
 
+  test('autosave keeps x-plane values', () => {
+    const storage = new MemoryStorage();
+    const store = createStore(initial, storage);
+    const slit = { kind: 'aperture' as const, id: 'a', label: 'Slit', z: 50, decentreMm: 0, diameterMm: 2, xPlane: { decentreMm: 0.4, diameterMm: Infinity } };
+    store.apply((s) => ({ ...s, optics: [...s.optics, slit] }), 'add slit');
+    expect(loadAutosave(storage)).toEqual(store.get().setup);
+  });
+
   test('autosave follows edits and undo', () => {
     const storage = new MemoryStorage();
     const store = createStore(initial, storage);

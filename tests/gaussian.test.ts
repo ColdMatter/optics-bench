@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { makeGlassLookup } from '../src/engine/glass';
-import { radiusAt, traceGaussian, traceGaussians } from '../src/engine/gaussian';
+import { ellipticityAt, radiusAt, roundAt, roundRegions, traceGaussian, traceGaussians } from '../src/engine/gaussian';
+import { projectToPlane } from '../src/engine/planes';
 import { launchRays, traceRay } from '../src/engine/trace';
 import type { GaussianSource, IdealLens, Setup } from '../src/engine/types';
 
@@ -119,5 +120,118 @@ describe('gaussian trace extent and blocking', () => {
     expect(t.segments.map((s) => [s.zStart, s.zEnd])).toEqual([[0, 30]]);
     expect(radiusAt(t, 10)).not.toBeNull();
     expect(t.centre.points[t.centre.points.length - 1]).toEqual([30, 0]);
+  });
+});
+
+test('a cylinder seen in its flat plane records no waist; a plate placed as a lens still does', () => {
+  const plate = {
+    kind: 'lens' as const, id: 'plate', label: 'Plate', z: 50, decentreMm: 0, tiltDeg: 0, flipped: false,
+    prescription: {
+      partNumber: 'plate', vendor: '', source: 'zmx' as const, sourceRef: '',
+      surfaces: [
+        { curvature: 0, conic: 0, asphere: [], semiDiameterMm: 10, thicknessToNextMm: 5, glassAfter: 'N-BK7' },
+        { curvature: 0, conic: 0, asphere: [], semiDiameterMm: 10, thicknessToNextMm: 0, glassAfter: null },
+      ],
+    },
+  };
+  // As before there were two planes: any catalogue lens records a waist after it.
+  const t = traceGaussian(source({ wavelengthsNm: [780] }), [plate, ideal({ z: 100 })], 780, glasses, 300);
+  expect(t.waists.map((w) => w.afterOpticId)).toEqual([null, 'plate', 'i']);
+
+  const cylinder = { ...plate, prescription: { ...plate.prescription, cylindrical: true as const, surfaces: plate.prescription.surfaces.map((x, i) => (i ? x : { ...x, curvature: 0.02 })) } };
+  const setup: Setup = { version: 1, sources: [source({ wavelengthsNm: [780] })], optics: [{ ...cylinder, rotationDeg: 90 }, ideal({ z: 100 })], glasses: {} };
+  const y = projectToPlane(setup, 'y');
+  const flat = traceGaussian(y.sources[0] as GaussianSource, y.optics, 780, glasses, 300);
+  expect(flat.waists.map((w) => w.afterOpticId)).toEqual([null, 'i']);
+});
+
+describe('two planes: round and elliptical', () => {
+  const elliptical = (optics: Setup['optics']) => {
+    const setup: Setup = {
+      version: 1,
+      sources: [source({ wavelengthsNm: [780], xPlane: { waistRadiusMm: 0.5 } })],
+      optics,
+      glasses: {},
+    };
+    const [y, x] = (['y', 'x'] as const).map((plane) => {
+      const s = projectToPlane(setup, plane);
+      return traceGaussian(s.sources[0] as GaussianSource, s.optics, 780, glasses, 400);
+    });
+    return { y: y!, x: x! };
+  };
+
+  test('roundAt crosses where brute force does', () => {
+    const { y, x } = elliptical([ideal({ z: 100, focalLengthMm: Infinity, xPlane: { focalLengthMm: 50 } })]);
+    const roots = roundAt(y, x);
+    const crossings: number[] = [];
+    const diff = (z: number) => radiusAt(x, z)! - radiusAt(y, z)!;
+    for (let z = 0; z + 1e-4 <= 400; z += 1e-4) if (Math.sign(diff(z)) !== Math.sign(diff(z + 1e-4))) crossings.push(z);
+    expect(roots.length).toBeGreaterThan(0);
+    expect(roots).toHaveLength(crossings.length);
+    roots.forEach((r, i) => expect(Math.abs(r - crossings[i]!)).toBeLessThan(1e-4 + 1e-6));
+    for (const r of roots) expect(Math.abs(diff(r))).toBeLessThan(1e-9);
+  });
+
+  test('roundAt finds a beam that is round only at its waist (a tangent root)', () => {
+    let missed = 0;
+    for (const waistZ of [0, 37, 123, 777]) {
+      for (const w0 of [0.1, 0.35, 0.8, 1.5]) {
+        for (const m2x of [1.2, 1.5, 2.1, 3.3]) {
+          const setup: Setup = {
+            version: 1,
+            sources: [source({ wavelengthsNm: [780], waistRadiusMm: w0, waistZ, z: -10, xPlane: { m2: m2x } })],
+            optics: [],
+            glasses: {},
+          };
+          const [y, x] = (['y', 'x'] as const).map((plane) => {
+            const s = projectToPlane(setup, plane);
+            return traceGaussian(s.sources[0] as GaussianSource, s.optics, 780, glasses, 1000);
+          });
+          const roots = roundAt(y!, x!);
+          if (roots.length !== 1 || Math.abs(roots[0]! - waistZ) > 1e-6) missed++;
+        }
+      }
+    }
+    expect(missed).toBe(0);
+  });
+
+  test('a round beam is round everywhere, not at its segment starts', () => {
+    // Round, through a lens decentred in y: the planes differ, the widths never do.
+    const setup: Setup = { version: 1, sources: [source({ wavelengthsNm: [780] })], optics: [ideal({ z: 100, decentreMm: 0.5 })], glasses: {} };
+    const [y, x] = (['y', 'x'] as const).map((plane) => {
+      const s = projectToPlane(setup, plane);
+      return traceGaussian(s.sources[0] as GaussianSource, s.optics, 780, glasses, 300);
+    });
+    expect(roundAt(y!, x!)).toEqual([]);
+    expect(roundRegions(y!, x!)).toEqual({ points: [], stretches: [[0, 300]], everywhere: true });
+  });
+
+  test('a beam round up to a lens in x only has a stretch, then crossings', () => {
+    const setup: Setup = {
+      version: 1,
+      sources: [source({ wavelengthsNm: [780] })],
+      optics: [ideal({ z: 100, focalLengthMm: Infinity, xPlane: { focalLengthMm: 50 } })],
+      glasses: {},
+    };
+    const [y, x] = (['y', 'x'] as const).map((plane) => {
+      const s = projectToPlane(setup, plane);
+      return traceGaussian(s.sources[0] as GaussianSource, s.optics, 780, glasses, 400);
+    });
+    const regions = roundRegions(y!, x!);
+    expect(regions.stretches).toEqual([[0, 100]]);
+    expect(regions.everywhere).toBe(false);
+    expect(regions.points.every((z) => z > 100)).toBe(true);
+    expect(regions.points.length).toBeGreaterThan(0);
+  });
+
+  test('roundAt is [] for a beam that is never round', () => {
+    const { y, x } = elliptical([]);
+    expect(roundAt(y, x)).toEqual([]);
+  });
+
+  test('ellipticityAt is w_min/w_max, and null before the source', () => {
+    const { y, x } = elliptical([]);
+    expect(ellipticityAt(y, x, 0)).toBeCloseTo(0.5, 12);
+    expect(ellipticityAt(y, x, -1)).toBeNull();
   });
 });

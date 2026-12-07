@@ -2,6 +2,8 @@ import { describe, expect, test } from 'vitest';
 import { newId, parseSetup, serialiseSetup, SetupFormatError } from '../src/engine/io';
 import type { Setup } from '../src/engine/types';
 
+const exampleFiles = import.meta.glob<string>('../examples/basics/*.json', { query: '?raw', import: 'default', eager: true });
+
 const makeSurfaces = () => [
   { curvature: 0.01, conic: 0, asphere: [], semiDiameterMm: 12.7, thicknessToNextMm: 4, glassAfter: 'N-BK7' },
   { curvature: -0.005, conic: -1, asphere: [1e-7, 2e-10], semiDiameterMm: 12.7, thicknessToNextMm: 0, glassAfter: null },
@@ -93,7 +95,7 @@ describe('measurements', () => {
 
 describe('parseSetup rejects', () => {
   test('invalid JSON', () => expect(rejection('{nope')).toMatch(/not valid JSON/));
-  test('a newer version', () => expect(rejection(mutated((s) => (s.version = 3)))).toMatch(/version.*newer version/));
+  test('a newer version', () => expect(rejection(mutated((s) => (s.version = 4)))).toMatch(/version.*newer version/));
   test('a measurement to a missing element', () =>
     expect(rejection(mutated((s) => (s.measurements = [{ id: 'm1', a: 'o1', b: 'nope' }])))).toBe(
       'measurements[0].b: no source or optic has id "nope"',
@@ -167,6 +169,80 @@ describe('newId', () => {
     const ids = new Set(Array.from({ length: 50 }, newId));
     expect(ids.size).toBe(50);
     expect([...ids].every((id) => typeof id === 'string' && id.length > 0 && id.length <= 12)).toBe(true);
+  });
+});
+
+describe('two planes (version 3)', () => {
+  const cylindrical = () => ({
+    ...makePrescription(),
+    cylindrical: true as const,
+    surfaces: makeSurfaces().map((t) => ({ ...t, semiDiameterXMm: 8 })),
+  });
+  const twoPlane = (): Setup => {
+    const s = fullSetup();
+    s.sources[3] = { ...s.sources[3]!, xPlane: { waistRadiusMm: 0.3, y: 0.2 } } as Setup['sources'][number];
+    s.optics[0] = { ...s.optics[0]!, prescription: cylindrical(), rotationDeg: 90, xPlane: { decentreMm: 0.4 } } as Setup['optics'][number];
+    s.optics[1] = { ...s.optics[1]!, xPlane: { focalLengthMm: Infinity } } as Setup['optics'][number];
+    s.optics[2] = { ...s.optics[2]!, xPlane: { phase: [{ kind: 'blaze', angleDeg: 1 }] } } as Setup['optics'][number];
+    s.optics[3] = { ...s.optics[3]!, diameterMm: Infinity, xPlane: { diameterMm: 0.1 } } as Setup['optics'][number];
+    return s;
+  };
+
+  test('a symmetric setup keeps its version', () => {
+    for (const [name, text] of Object.entries(exampleFiles)) {
+      const version = JSON.parse(text).version;
+      expect(JSON.parse(serialiseSetup(parseSetup(text))).version, name).toBe(version);
+    }
+  });
+
+  test('writes version 3 and round-trips per-plane values', () => {
+    const text = serialiseSetup(twoPlane());
+    const file = JSON.parse(text);
+    expect(file.version).toBe(3);
+    expect(parseSetup(text)).toEqual(twoPlane());
+    expect(file.sources[3].waistRadiusMm).toEqual({ x: 0.3, y: 0.5 });
+    expect(file.sources[3].x).toBe(0.2);
+    expect(file.optics[0].decentreXMm).toBe(0.4);
+    expect(file.optics[0].rotationDeg).toBe(90);
+    expect(file.optics[0].prescription.cylindrical).toBe(true);
+    expect(file.optics[1].focalLengthMm).toEqual({ x: null, y: 200 });
+    expect(file.optics[2].phaseX).toEqual([{ kind: 'blaze', angleDeg: 1 }]);
+    expect(file.optics[3].diameterMm).toEqual({ x: 0.1, y: null });
+    expect(file.sources[3]).not.toHaveProperty('xPlane');
+  });
+
+  test('reads v1 and v2 files with nothing per-plane', () => {
+    const older = Object.entries(exampleFiles).filter(([, text]) => JSON.parse(text).version < 3);
+    expect(older.length).toBeGreaterThan(0);
+    for (const [name, text] of older) {
+      const s = parseSetup(text);
+      expect([...s.sources, ...s.optics].some((e) => 'xPlane' in e), name).toBe(false);
+    }
+  });
+
+  test('rejects none in both planes', () => {
+    expect(rejection(mutated((s) => (s.optics[3].diameterMm = { x: null, y: null })))).toBe(
+      'optics[3].diameterMm: expected a finite diameter in at least one plane',
+    );
+    expect(rejection(mutated((s) => (s.optics[3].diameterMm = null)))).toBe(
+      'optics[3].diameterMm: expected a finite diameter in at least one plane',
+    );
+    expect(rejection(mutated((s) => (s.optics[1].focalLengthMm = { x: null, y: null })))).toBe(
+      'optics[1].focalLengthMm: expected power in at least one plane',
+    );
+    expect(rejection(mutated((s) => (s.optics[1].focalLengthMm = null)))).toBe(
+      'optics[1].focalLengthMm: expected power in at least one plane',
+    );
+  });
+
+  test('validates each plane with the field rule', () => {
+    expect(rejection(mutated((s) => (s.sources[3].waistRadiusMm = { x: -1, y: 1 })))).toBe(
+      'sources[3].waistRadiusMm.x: expected a number greater than zero',
+    );
+  });
+
+  test('null is allowed only where none means something', () => {
+    expect(rejection(mutated((s) => (s.sources[3].waistRadiusMm = { x: null, y: 1 })))).toMatch(/^sources\[3\]\.waistRadiusMm\.x: /);
   });
 });
 

@@ -3,7 +3,7 @@ import { flipPrescription, fromLocal, lensThickness, type Placement } from '../.
 import { opticExtent } from '../../engine/optic';
 import { slmPhaseGradient } from '../../engine/slm';
 import { sag } from '../../engine/surface';
-import type { CatalogueLens, GaussianTrace, Id, Measurement, Optic, Setup, SetupTrace, Slm, Source } from '../../engine/types';
+import type { CatalogueLens, GaussianTrace, Id, Measurement, Optic, Plane, Setup, SetupTrace, Slm, Source } from '../../engine/types';
 import { formatShort } from '../controls';
 import { findElement } from '../elements';
 import { isInfrared, wavelengthColour } from '../colours';
@@ -21,6 +21,12 @@ export interface DrawOptions {
   lightTheme?: boolean;
   /** Device pixels per CSS pixel; by default the canvas size over the view size. */
   pixelRatio?: number;
+  /** The plane drawn, which names the transverse scale bar; y by default. */
+  plane?: Plane;
+  /** The other plane's beams, drawn as dashed outlines, when the planes differ. */
+  otherGaussians?: GaussianTrace[];
+  /** Where the drawing starts in the canvas, in CSS pixels, for a strip of a stacked layout. */
+  topPx?: number;
 }
 
 interface Theme {
@@ -168,8 +174,20 @@ export function collimatedBarPx(view: View, s: Source & { kind: 'collimated' }):
   return atLeast(toScreen(view, ...a), toScreen(view, ...b), MIN_BAR_PX);
 }
 
-/** Screen-space segments of an aperture's two jaws, from the opening edges outwards. */
+/**
+ * Screen-space segments of an aperture's two jaws, from the opening edges outwards. An aperture open in
+ * this plane (a slit seen along its length) is one short tick about its centre instead.
+ */
 export function apertureJawsPx(view: View, o: Optic & { kind: 'aperture' }): [Pt, Pt][] {
+  if (!Number.isFinite(o.diameterMm)) {
+    const [x, centre] = toScreen(view, o.z, o.decentreMm);
+    return [
+      [
+        [x, centre - JAW_PX / 2],
+        [x, centre + JAW_PX / 2],
+      ],
+    ];
+  }
   const [x, top] = toScreen(view, o.z, o.decentreMm + o.diameterMm / 2);
   const bottom = toScreen(view, o.z, o.decentreMm - o.diameterMm / 2)[1];
   return [
@@ -278,8 +296,10 @@ function drawIdeal(ctx: CanvasRenderingContext2D, view: View, o: Optic & { kind:
   const [ux, uy] = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
   ctx.beginPath();
   segment(ctx, [a, b]);
-  // Converging lenses get outward heads (↕), diverging ones inward heads.
-  if (o.focalLengthMm > 0) {
+  // Converging lenses get outward heads (↕), diverging ones inward heads; one with no power in this plane, none.
+  if (!Number.isFinite(o.focalLengthMm)) {
+    // A plain line.
+  } else if (o.focalLengthMm > 0) {
     arrowHead(ctx, b, ux, uy);
     arrowHead(ctx, a, -ux, -uy);
   } else {
@@ -346,12 +366,15 @@ function drawSlm(ctx: CanvasRenderingContext2D, view: View, slm: Slm, theme: The
 }
 
 function drawAperture(ctx: CanvasRenderingContext2D, view: View, o: Optic & { kind: 'aperture' }, stroke: string) {
+  const open = !Number.isFinite(o.diameterMm);
   ctx.beginPath();
   for (const jaw of apertureJawsPx(view, o)) segment(ctx, jaw);
   ctx.strokeStyle = stroke;
-  ctx.lineWidth = 3.5;
+  ctx.lineWidth = open ? 1.25 : 3.5;
   ctx.lineCap = 'butt';
+  if (open) ctx.setLineDash([3, 3]);
   ctx.stroke();
+  ctx.setLineDash([]);
 }
 
 function drawScreen(ctx: CanvasRenderingContext2D, view: View, o: Optic & { kind: 'screen' }, stroke: string) {
@@ -565,12 +588,65 @@ function drawRays(ctx: CanvasRenderingContext2D, view: View, trace: SetupTrace) 
   ctx.globalAlpha = 1;
 }
 
-function drawGaussian(ctx: CanvasRenderingContext2D, view: View, g: GaussianTrace) {
+/** The height of a beam's centre line at z, or null outside its traced segments. */
+function centreAt(g: GaussianTrace, z: number): number | null {
+  const s = g.segments.find((seg) => z >= seg.zStart && z <= seg.zEnd);
+  if (!s) return null;
+  const [c0, c1] = [s.centre[0]!, s.centre[s.centre.length - 1]!];
+  return c1[0] === c0[0] ? c0[1] : c0[1] + ((z - c0[0]) / (c1[0] - c0[0])) * (c1[1] - c0[1]);
+}
+
+/**
+ * Screen points of a beam's upper and lower envelope edges, one pair of runs per segment in view. The edges sit
+ * at ±w about the centre line of `about`: the beam's own, or, for the other plane's beam drawn as an outline,
+ * this plane's beam, since the other plane's centre is a position on an axis this view doesn't show. An
+ * outline leaves out where its width is this plane's, so a round beam gets none.
+ */
+export function envelopeEdges(view: View, g: GaussianTrace, about: GaussianTrace = g): [Pt[], Pt[]][] {
+  const runs: [Pt[], Pt[]][] = [];
+  for (const s of g.segments) {
+    const lo = Math.max(s.zStart, view.zMin);
+    const hi = Math.min(s.zEnd, view.zMax);
+    if (!(hi > lo)) continue;
+    const n = Math.max(2, Math.ceil(((hi - lo) * pxPerMmZ(view)) / 2));
+    const zs = Array.from({ length: n + 1 }, (_, i) => lo + ((hi - lo) * i) / n);
+    const waistZ = s.zStart - s.qStart.re;
+    if (waistZ > lo && waistZ < hi) zs.push(waistZ);
+    zs.sort((a, b) => a - b);
+    let upper: Pt[] = [];
+    let lower: Pt[] = [];
+    const endRun = () => {
+      if (upper.length > 1) runs.push([upper, lower]);
+      upper = [];
+      lower = [];
+    };
+    for (const z of zs) {
+      const w = radiusAt(g, z);
+      const y = centreAt(about, z);
+      if (w === null || !Number.isFinite(w) || y === null) continue;
+      // An outline over this plane's own edge adds nothing: leave it out where the widths agree.
+      const own = about === g ? null : radiusAt(about, z);
+      if (own !== null && Math.abs(w - own) <= 1e-6 * Math.max(w, own)) {
+        endRun();
+        continue;
+      }
+      upper.push(toScreen(view, z, y + w));
+      lower.push(toScreen(view, z, y - w));
+    }
+    endRun();
+  }
+  return runs;
+}
+
+/**
+ * A beam's envelope and centre line. With `about` (this plane's beam from the same source and wavelength), only
+ * the envelope's edges, dashed: the other plane's beam.
+ */
+function drawGaussian(ctx: CanvasRenderingContext2D, view: View, g: GaussianTrace, about?: GaussianTrace) {
   const colour = wavelengthColour(g.wavelengthNm);
-  const upper: Pt[] = [];
-  const lower: Pt[] = [];
-  const flush = () => {
-    if (upper.length > 1) {
+  const outline = about !== undefined;
+  for (const [upper, lower] of envelopeEdges(view, g, about)) {
+    if (!outline) {
       ctx.beginPath();
       ctx.moveTo(upper[0]![0], upper[0]![1]);
       for (const [x, y] of upper) ctx.lineTo(x, y);
@@ -579,35 +655,19 @@ function drawGaussian(ctx: CanvasRenderingContext2D, view: View, g: GaussianTrac
       ctx.globalAlpha = 0.18;
       ctx.fillStyle = colour;
       ctx.fill();
-      ctx.beginPath();
-      for (const edge of [upper, lower]) edge.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
-      ctx.globalAlpha = 0.55;
-      ctx.strokeStyle = colour;
-      ctx.lineWidth = 1;
-      ctx.stroke();
     }
-    upper.length = 0;
-    lower.length = 0;
-  };
-  for (const s of g.segments) {
-    const lo = Math.max(s.zStart, view.zMin);
-    const hi = Math.min(s.zEnd, view.zMax);
-    if (!(hi > lo)) continue;
-    const [c0, c1] = [s.centre[0]!, s.centre[s.centre.length - 1]!];
-    const centreY = (z: number) => (c1[0] === c0[0] ? c0[1] : c0[1] + ((z - c0[0]) / (c1[0] - c0[0])) * (c1[1] - c0[1]));
-    const n = Math.max(2, Math.ceil(((hi - lo) * pxPerMmZ(view)) / 2));
-    const zs = Array.from({ length: n + 1 }, (_, i) => lo + ((hi - lo) * i) / n);
-    const waistZ = s.zStart - s.qStart.re;
-    if (waistZ > lo && waistZ < hi) zs.push(waistZ);
-    zs.sort((a, b) => a - b);
-    for (const z of zs) {
-      const w = radiusAt(g, z);
-      if (w === null || !Number.isFinite(w)) continue;
-      const y = centreY(z);
-      upper.push(toScreen(view, z, y + w));
-      lower.push(toScreen(view, z, y - w));
-    }
-    flush();
+    ctx.beginPath();
+    for (const edge of [upper, lower]) edge.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+    ctx.globalAlpha = outline ? 0.7 : 0.55;
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = 1;
+    if (outline) ctx.setLineDash([4, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  if (outline) {
+    ctx.globalAlpha = 1;
+    return;
   }
   ctx.globalAlpha = 0.95;
   ctx.beginPath();
@@ -639,7 +699,7 @@ function haloText(ctx: CanvasRenderingContext2D, text: string, x: number, y: num
   ctx.fillText(text, x, y);
 }
 
-function drawScaleBars(ctx: CanvasRenderingContext2D, view: View, theme: Theme) {
+function drawScaleBars(ctx: CanvasRenderingContext2D, view: View, theme: Theme, plane: string) {
   const zMm = niceLength(110 / pxPerMmZ(view));
   const yMm = niceLength(64 / pxPerMmY(view));
   const zPx = zMm * pxPerMmZ(view);
@@ -666,7 +726,7 @@ function drawScaleBars(ctx: CanvasRenderingContext2D, view: View, theme: Theme) 
   haloText(ctx, `z ${formatLength(zMm)}`, x0 + zPx / 2, y0 + 4, theme);
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
-  haloText(ctx, `y ${formatLength(yMm)}`, x0 + 5, y0 - yPx / 2, theme);
+  haloText(ctx, `${plane} ${formatLength(yMm)}`, x0 + 5, y0 - yPx / 2, theme);
 }
 
 function drawLegend(ctx: CanvasRenderingContext2D, view: View, setup: Setup, theme: Theme) {
@@ -745,9 +805,16 @@ export function drawBench(
 ): void {
   const theme = opts.lightTheme ? LIGHT_THEME : readTheme(ctx.canvas);
   const scale = opts.pixelRatio ?? ctx.canvas.width / view.widthPx;
+  const topPx = opts.topPx ?? 0;
+  // A strip clears and clips to its own band; a whole-canvas drawing clears the canvas.
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  if (opts.topPx === undefined) ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  else ctx.clearRect(0, topPx * scale, ctx.canvas.width, view.heightPx * scale);
+  ctx.save();
+  ctx.setTransform(scale, 0, 0, scale, 0, topPx * scale);
+  ctx.beginPath();
+  ctx.rect(0, 0, view.widthPx, view.heightPx);
+  ctx.clip();
 
   const { setup, selectedId } = state;
   const warned = warnedIds(trace);
@@ -760,12 +827,87 @@ export function drawBench(
     if (item.id === selectedId) halo(ctx, view, item, theme.accent, 0.3);
     else if (item.id === opts.hoverId) halo(ctx, view, item, theme.accent, 0.14);
   }
-  if (opts.showGaussian) for (const g of gaussians) drawGaussian(ctx, view, g);
+  if (opts.showGaussian) {
+    for (const g of opts.otherGaussians ?? []) {
+      const about = gaussians.find((h) => h.sourceId === g.sourceId && h.wavelengthNm === g.wavelengthNm);
+      if (about) drawGaussian(ctx, view, g, about);
+    }
+    for (const g of gaussians) drawGaussian(ctx, view, g);
+  }
   for (const o of setup.optics) drawOptic(ctx, view, o, theme, strokeFor(o.id));
   if (opts.showRays) drawRays(ctx, view, trace);
   for (const s of setup.sources) drawSource(ctx, view, s, theme.text);
   drawMeasurements(ctx, measurementMarks(view, setup), theme, selectedId);
   for (const item of items) drawLabel(ctx, view, item, theme, item.id === selectedId);
+  if (topPx === 0) drawLegend(ctx, view, setup, theme);
+  drawScaleBars(ctx, view, theme, opts.plane ?? 'y');
+  if (topPx > 0) {
+    // The line between this strip and the one above.
+    ctx.beginPath();
+    ctx.moveTo(0, 0.5);
+    ctx.lineTo(view.widthPx, 0.5);
+    ctx.strokeStyle = theme.border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** One plane's half of the split view. */
+export interface SplitHalf {
+  state: AppState;
+  trace: SetupTrace;
+  gaussians: GaussianTrace[];
+}
+
+/**
+ * The split view: the y plane above the axis and the x plane below it, mirrored (an x height h is drawn at
+ * −h), so a beam's two widths meet at the axis. Beams only: rays crossing the axis would read wrongly. Labels,
+ * arrows and the legend come from the y plane and are drawn upright.
+ */
+export function drawSplitBench(ctx: CanvasRenderingContext2D, view: View, y: SplitHalf, x: SplitHalf, opts: DrawOptions): void {
+  const theme = opts.lightTheme ? LIGHT_THEME : readTheme(ctx.canvas);
+  const scale = opts.pixelRatio ?? ctx.canvas.width / view.widthPx;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  const axisPx = toScreen(view, 0, 0)[1];
+  const { selectedId } = y.state;
+
+  drawAxis(ctx, view, theme);
+  if (opts.hoverZ !== null) drawHoverLine(ctx, view, opts.hoverZ, theme);
+  const drawHalf = (half: SplitHalf, mirror: boolean) => {
+    ctx.save();
+    ctx.beginPath();
+    if (mirror) ctx.rect(0, axisPx, view.widthPx, Math.max(view.heightPx - axisPx, 0));
+    else ctx.rect(0, 0, view.widthPx, Math.max(axisPx, 0));
+    ctx.clip();
+    // Reflect about the axis line: screen y → 2·axis − y.
+    if (mirror) ctx.setTransform(scale, 0, 0, -scale, 0, 2 * axisPx * scale);
+    const { setup } = half.state;
+    const warned = warnedIds(half.trace);
+    for (const item of [...setup.optics, ...setup.sources]) {
+      if (item.id === selectedId) halo(ctx, view, item, theme.accent, 0.3);
+      else if (item.id === opts.hoverId) halo(ctx, view, item, theme.accent, 0.14);
+    }
+    if (opts.showGaussian) for (const g of half.gaussians) drawGaussian(ctx, view, g);
+    for (const o of setup.optics) drawOptic(ctx, view, o, theme, warned.has(o.id) ? theme.warn : theme.stroke);
+    for (const src of setup.sources) drawSource(ctx, view, src, theme.text);
+    ctx.restore();
+  };
+  drawHalf(y, false);
+  drawHalf(x, true);
+
+  const setup = y.state.setup;
+  drawMeasurements(ctx, measurementMarks(view, setup), theme, selectedId);
+  for (const item of [...setup.optics, ...setup.sources]) drawLabel(ctx, view, item, theme, item.id === selectedId);
+  ctx.font = FONT;
+  // At the right-hand end, clear of the sources, which usually sit on the axis at the left.
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'bottom';
+  haloText(ctx, '↑ y', view.widthPx - 8, axisPx - 3, theme);
+  ctx.textBaseline = 'top';
+  haloText(ctx, '↓ x', view.widthPx - 8, axisPx + 3, theme);
   drawLegend(ctx, view, setup, theme);
-  drawScaleBars(ctx, view, theme);
+  drawScaleBars(ctx, view, theme, 'y, x');
 }

@@ -66,3 +66,12 @@ describe('glass substitution on import', () => {
     expect(store.get().setup).toBe(setup);
   });
 });
+
+test('catalogue entry for a rectangular cylindrical part', () => {
+  const lj = entry('LJ1014L1-A');
+  expect(lj.widthsMm).toEqual([16, 18]);
+  expect(lj.type).toBe('Plano-convex cylindrical');
+  expect(entry('AYL108-B').type).toBe('Acylindrical lens');
+  expect(entry('ACY254-100-B').type).toBe('Cylindrical achromat');
+  expect(entry('AC254-100-B').widthsMm).toBeUndefined();
+});
