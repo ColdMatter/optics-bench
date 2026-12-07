@@ -1,10 +1,12 @@
 import { traceGaussians } from '../engine/gaussian';
 import { parseSetup, serialiseSetup } from '../engine/io';
+import { planesIdentical, projectToPlane } from '../engine/planes';
 import { traceSetup } from '../engine/trace';
-import type { GaussianTrace, Setup, SetupTrace } from '../engine/types';
+import type { GaussianTrace, Plane, Setup, SetupTrace } from '../engine/types';
 import { drawBench } from './bench/draw';
 import { attachBenchInteraction, hoverLines, type BenchHover } from './bench/interact';
-import { fitAll, resize as resizeView, type View } from './bench/view';
+import { readViewMode, saveViewMode, stripsFor, type Strip, type ViewMode } from './bench/layout';
+import { fitAll, type View } from './bench/view';
 import { h, isTyping, pickFile } from './controls';
 import { examples } from './examples';
 import { insertElement, kindNames, newOptic, newSource, warningsByElement, type OpticKind, type SourceKind } from './elements';
@@ -19,9 +21,18 @@ export interface ViewToggles {
   showGaussian: boolean;
 }
 
-export interface TraceResults {
+/** One plane's projected setup, its rays and its Gaussian beams. */
+export interface PlaneResults {
+  setup: Setup;
   trace: SetupTrace;
   gaussians: GaussianTrace[];
+}
+
+/** Both planes; the top level is the y plane, as single-plane readers expect. */
+export interface TraceResults extends PlaneResults {
+  planes: Record<Plane, PlaneResults>;
+  /** The planes project to the same setup, so x is y and was traced once. */
+  identical: boolean;
 }
 
 export interface Frame extends TraceResults {
@@ -50,10 +61,29 @@ const SAVE_NAME = 'optics-setup.json';
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 const shortcut = (key: string, shift = false) => (isMac ? `${shift ? '⇧' : ''}⌘${key}` : `Ctrl+${shift ? 'Shift+' : ''}${key}`);
 
-function computeResults(setup: Setup): TraceResults {
+function planeResults(setup: Setup): PlaneResults {
   const trace = traceSetup(setup);
-  return { trace, gaussians: traceGaussians(setup, trace.endZ) };
+  return { setup, trace, gaussians: traceGaussians(setup, trace.endZ) };
 }
+
+export function computeResults(setup: Setup): TraceResults {
+  const identical = planesIdentical(setup);
+  const y = planeResults(projectToPlane(setup, 'y'));
+  const x = identical ? y : planeResults(projectToPlane(setup, 'x'));
+  return { ...y, planes: { y, x }, identical };
+}
+
+function emptyResults(setup: Setup): TraceResults {
+  const y: PlaneResults = { setup, trace: { sources: [], warnings: [], endZ: 0 }, gaussians: [] };
+  return { ...y, planes: { y, x: y }, identical: true };
+}
+
+const VIEW_MODE_NAMES: [ViewMode, string, string][] = [
+  ['y', 'Side · y', 'The side view: the y plane'],
+  ['x', 'Top · x', 'The top view: the x plane'],
+  ['stacked', 'Stacked', 'The side view above the top view, on one z axis'],
+  ['split', 'Split', 'The y plane above the axis and the x plane below it, beams only'],
+];
 
 interface MenuItem {
   label: string;
@@ -221,7 +251,7 @@ export function createApp(root: HTMLElement, store: Store): App {
   let catalogueAction = () => insertElement(store, newOptic('lens', store.get()));
 
   let resultsFor: Setup | null = null;
-  let cached: TraceResults = { trace: { sources: [], warnings: [], endZ: 0 }, gaussians: [] };
+  let cached: TraceResults = emptyResults(store.get().setup);
   const results = (): TraceResults => {
     const { setup } = store.get();
     if (setup !== resultsFor) {
@@ -230,11 +260,12 @@ export function createApp(root: HTMLElement, store: Store): App {
         cached = computeResults(setup);
       } catch (e) {
         console.error('Tracing failed', e);
-        cached = { trace: { sources: [], warnings: [], endZ: 0 }, gaussians: [] };
+        cached = emptyResults(setup);
       }
     }
     return cached;
   };
+  let viewMode: ViewMode = readViewMode();
 
   // Toolbar
   const addSource = (kind: SourceKind) => insertElement(store, newSource(kind, store.get()));
@@ -280,7 +311,13 @@ export function createApp(root: HTMLElement, store: Store): App {
 
   // Exports are named after the setup file.
   const exportName = (suffix: string, kind: FileKind) => `${fileName.replace(/\.json$/i, '')}${suffix}${kind.ext}`;
-  const picture = () => ({ view: getView(), state: store.get(), ...results(), ...toggles });
+  const picture = () => {
+    const strip = strips()[0]!;
+    const plane: Plane = strip.plane === 'x' ? 'x' : 'y';
+    const r = results().planes[plane];
+    const otherGaussians = results().identical ? [] : results().planes[plane === 'y' ? 'x' : 'y'].gaussians;
+    return { view: strip.view, state: { ...store.get(), setup: r.setup }, trace: r.trace, gaussians: r.gaussians, ...toggles, plane, otherGaussians };
+  };
   const elementsTables = (): ExportTables => {
     const { setup } = store.get();
     return elementsExport(setup, warningsByElement(setup, results().trace.warnings));
@@ -330,6 +367,17 @@ export function createApp(root: HTMLElement, store: Store): App {
   fitButton.addEventListener('click', () => fitView());
   const raysToggle = toggleButton('Rays', 'showRays');
   const gaussianToggle = toggleButton('Gaussian', 'showGaussian');
+  const viewButtons = VIEW_MODE_NAMES.map(([mode, label, title]) => {
+    const b = h('button', { class: 'toggle', 'aria-pressed': String(viewMode === mode), title }, label);
+    b.addEventListener('click', () => {
+      if (viewMode === mode) return;
+      viewMode = mode;
+      saveViewMode(mode);
+      hover = null;
+      requestFrame();
+    });
+    return [mode, b] as const;
+  });
 
   const toolbar = h(
     'header',
@@ -352,6 +400,9 @@ export function createApp(root: HTMLElement, store: Store): App {
     h('span', { class: 'sep' }),
     h('span', { class: 'toolbar-label' }, 'Show'),
     h('div', { class: 'segmented', role: 'group', 'aria-label': 'Show' }, raysToggle, gaussianToggle),
+    h('span', { class: 'sep' }),
+    h('span', { class: 'toolbar-label' }, 'View'),
+    h('div', { class: 'segmented', role: 'group', 'aria-label': 'View' }, ...viewButtons.map(([, b]) => b)),
   );
 
   // Panels
@@ -397,6 +448,7 @@ export function createApp(root: HTMLElement, store: Store): App {
     redoButton.title = store.canRedo() ? `Redo ${store.redoLabel()} (${shortcut('Z', true)})` : 'Nothing to redo';
     raysToggle.setAttribute('aria-pressed', String(toggles.showRays));
     gaussianToggle.setAttribute('aria-pressed', String(toggles.showGaussian));
+    for (const [mode, b] of viewButtons) b.setAttribute('aria-pressed', String(viewMode === mode));
     drawBenchNow();
     for (const fn of [...frameListeners]) fn(frame);
   }
@@ -404,23 +456,34 @@ export function createApp(root: HTMLElement, store: Store): App {
 
   // Bench: the view and hover change far more often than the setup, so they redraw only the canvas.
   const benchCtx = benchCanvas.getContext('2d');
-  let view: View | null = null;
+  // Each plane keeps its own view; a layout's strips are sized from them.
+  const views: Record<Plane, View | null> = { y: null, x: null };
   let hover: BenchHover | null = null;
   let benchDrawPending: number | null = null;
   const benchSize = (): [number, number] => [bench.clientWidth, bench.clientHeight];
+  const fitPlane = (plane: Plane, width: number, height: number) => {
+    const r = results().planes[plane];
+    return fitAll(r.setup, r.trace, width, height, r.gaussians);
+  };
   function fitView() {
-    const { trace, gaussians } = results();
-    view = fitAll(store.get().setup, trace, ...benchSize(), gaussians);
+    const [width, height] = benchSize();
+    views.y = fitPlane('y', width, height);
+    views.x = fitPlane('x', width, height);
     requestBenchDraw();
   }
-  const getView = (): View => {
+  const planeView = (plane: Plane): View => {
     const [width, height] = benchSize();
-    if (!view || view.widthPx < 2 || view.heightPx < 2) {
-      const { trace, gaussians } = results();
-      view = fitAll(store.get().setup, trace, width, height, gaussians);
-    } else if (view.widthPx !== width || view.heightPx !== height) view = resizeView(view, width, height);
-    return view;
+    const v = views[plane];
+    if (!v || v.widthPx < 2 || v.heightPx < 2) views[plane] = fitPlane(plane, width, height);
+    return views[plane]!;
   };
+  const strips = (): Strip[] => {
+    const [width, height] = benchSize();
+    return stripsFor(viewMode, { y: planeView('y'), x: planeView('x') }, Math.max(width, 1), Math.max(height, 1));
+  };
+  /** The plane a strip edits: split edits y until Task 10 routes its halves. */
+  const stripPlane = (strip: Strip): Plane => (strip.plane === 'x' ? 'x' : 'y');
+  const getView = (): View => strips()[0]!.view;
   /** Matches the canvas's pixel size to its CSS size and the device pixel ratio; true if it changed. */
   const syncCanvasSize = (): boolean => {
     const dpr = window.devicePixelRatio || 1;
@@ -436,7 +499,10 @@ export function createApp(root: HTMLElement, store: Store): App {
       benchTooltip.hidden = true;
       return;
     }
-    const lines = hoverLines(store.get(), results().gaussians, hover.z, hover.y);
+    const r = results();
+    const plane = stripPlane(strips()[0]!);
+    const other = r.identical ? [] : r.planes[plane === 'y' ? 'x' : 'y'].gaussians;
+    const lines = hoverLines({ ...store.get(), setup: r.planes[plane].setup }, r.planes[plane].gaussians, hover.z, hover.y, plane, other);
     benchTooltip.replaceChildren(...lines.map((line, i) => h('div', { class: i === 0 ? 'pos' : '' }, line)));
     benchTooltip.hidden = false;
     const [width, height] = benchSize();
@@ -450,12 +516,21 @@ export function createApp(root: HTMLElement, store: Store): App {
     benchDrawPending = null;
     if (!benchCtx) return;
     syncCanvasSize();
-    const { trace, gaussians } = results();
-    drawBench(benchCtx, getView(), store.get(), trace, gaussians, {
-      ...toggles,
-      hoverZ: hover?.z ?? null,
-      hoverId: hover?.id ?? null,
-    });
+    const r = results();
+    const all = strips();
+    for (const strip of all) {
+      const plane = stripPlane(strip);
+      const shown = r.planes[plane];
+      drawBench(benchCtx, strip.view, { ...store.get(), setup: shown.setup }, shown.trace, shown.gaussians, {
+        ...toggles,
+        hoverZ: hover?.z ?? null,
+        hoverId: hover?.id ?? null,
+        plane,
+        otherGaussians: r.identical ? [] : r.planes[plane === 'y' ? 'x' : 'y'].gaussians,
+        pixelRatio: benchCanvas.width / Math.max(bench.clientWidth, 1),
+        ...(all.length > 1 ? { topPx: strip.topPx } : {}),
+      });
+    }
     renderTooltip();
   }
   function requestBenchDraw() {
@@ -466,7 +541,7 @@ export function createApp(root: HTMLElement, store: Store): App {
     store,
     getView,
     (v) => {
-      view = v;
+      views[stripPlane(strips()[0]!)] = v;
       requestBenchDraw();
     },
     {
@@ -475,6 +550,7 @@ export function createApp(root: HTMLElement, store: Store): App {
         requestBenchDraw();
       },
       onFit: fitView,
+      plane: () => stripPlane(strips()[0]!),
     },
   );
   const onResize = () => {

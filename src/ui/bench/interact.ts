@@ -1,6 +1,7 @@
 import { radiusAt } from '../../engine/gaussian';
 import { opticExtent } from '../../engine/optic';
-import type { GaussianTrace, Id, Optic, Setup, Source } from '../../engine/types';
+import { planeValue, projectToPlane, withPlaneValue } from '../../engine/planes';
+import type { GaussianTrace, Id, Optic, Plane, Setup, Source } from '../../engine/types';
 import { isTyping } from '../controls';
 import {
   addMeasurement,
@@ -126,6 +127,8 @@ export interface BenchHover {
 export interface BenchHooks {
   onHover?(hover: BenchHover | null): void;
   onFit?(): void;
+  /** The plane shown, which picking and Alt + drag work in; y by default. */
+  plane?(): Plane;
 }
 
 const OFF_AXIS_NOTE = 'Tangential (meridional) rays only — sagittal focus not computed';
@@ -134,14 +137,27 @@ function formatMm(mm: number): string {
   return Math.abs(mm) < 1 ? `${(mm * 1e3).toPrecision(3)} µm` : `${mm.toPrecision(4)} mm`;
 }
 
-/** Tooltip lines at a bench point: the position, then w(z) of each Gaussian beam that reaches z. */
-export function hoverLines(state: AppState, gaussians: GaussianTrace[], z: number, y: number): string[] {
+/**
+ * Tooltip lines at a bench point: the position, then w(z) of each Gaussian beam that reaches z. `state` and
+ * `gaussians` are the plane hovered in; `other` is the other plane's beams when the planes differ, and then
+ * each line gives both, y first.
+ */
+export function hoverLines(
+  state: AppState,
+  gaussians: GaussianTrace[],
+  z: number,
+  y: number,
+  plane: Plane = 'y',
+  other: GaussianTrace[] = [],
+): string[] {
   const fixed = (v: number, digits: number) => (Math.abs(v) < 0.5 * 10 ** -digits ? 0 : v).toFixed(digits);
-  const lines = [`z ${fixed(z, 2)} mm   y ${fixed(y, 3)} mm`];
+  const lines = [`z ${fixed(z, 2)} mm   ${plane} ${fixed(y, 3)} mm`];
   let offAxis = false;
   for (const g of gaussians) {
     const w = radiusAt(g, z);
     if (w === null || !Number.isFinite(w)) continue;
+    const twin = other.find((o) => o.sourceId === g.sourceId && o.wavelengthNm === g.wavelengthNm);
+    const wOther = twin ? radiusAt(twin, z) : null;
     const source = findElement(state.setup, g.sourceId);
     if (source?.kind === 'gaussian' && (source.y !== 0 || source.angleDeg !== 0)) offAxis = true;
     const passed = g.warnings.filter((wn) => {
@@ -149,7 +165,13 @@ export function hoverLines(state: AppState, gaussians: GaussianTrace[], z: numbe
       return optic !== undefined && opticExtent(optic)[0] <= z;
     });
     const reasons = [...new Set(passed.map((wn) => wn.kind))].join(', ');
-    lines.push(`${source?.label || 'Gaussian'} ${g.wavelengthNm} nm: w = ${formatMm(w)}${reasons ? ` (unreliable: ${reasons})` : ''}`);
+    const shown = (v: number | null) => (v === null || !Number.isFinite(v) ? 'blocked' : formatMm(v));
+    const widths = twin
+      ? plane === 'y'
+        ? `w_y = ${formatMm(w)}, w_x = ${shown(wOther)}`
+        : `w_y = ${shown(wOther)}, w_x = ${formatMm(w)}`
+      : `w = ${formatMm(w)}`;
+    lines.push(`${source?.label || 'Gaussian'} ${g.wavelengthNm} nm: ${widths}${reasons ? ` (unreliable: ${reasons})` : ''}`);
   }
   if (offAxis) lines.push(OFF_AXIS_NOTE);
   return lines;
@@ -181,18 +203,26 @@ interface Pan {
   downPy: number;
 }
 
-function moved(item: Source | Optic, axis: 'z' | 'y', value: number, start: Source | Optic): Source | Optic {
+/** The element moved along z, or across in one plane (a source's height, an optic's decentre). */
+export function moved(item: Source | Optic, axis: 'z' | 'y', value: number, start: Source | Optic, plane: Plane = 'y'): Source | Optic {
   if (axis === 'z') {
-    if (item.kind === 'gaussian' && start.kind === 'gaussian') return { ...item, z: value, waistZ: start.waistZ + (value - start.z) };
+    if (item.kind === 'gaussian' && start.kind === 'gaussian') {
+      // The waist moves with the source in each plane; an x waist of its own moves too.
+      const shift = value - start.z;
+      const x = start.xPlane?.waistZ;
+      const xPlane = x === undefined ? item.xPlane : { ...item.xPlane, waistZ: x + shift };
+      return { ...item, z: value, waistZ: start.waistZ + shift, ...(xPlane ? { xPlane } : {}) };
+    }
     return { ...item, z: value };
   }
-  if (isSource(item)) return { ...item, y: value };
-  return item.kind === 'screen' ? item : { ...item, decentreMm: value };
+  if (item.kind === 'screen') return item;
+  return withPlaneValue(item, isSource(item) ? 'y' : 'decentreMm', plane, value);
 }
 
-function heightOf(item: Source | Optic): number | null {
-  if (isSource(item)) return item.y;
-  return item.kind === 'screen' ? null : item.decentreMm;
+/** An element's transverse position in one plane, or null for a screen. */
+function heightOf(item: Source | Optic, plane: Plane = 'y'): number | null {
+  if (item.kind === 'screen') return null;
+  return planeValue(item, isSource(item) ? 'y' : 'decentreMm', plane) as number;
 }
 
 export function attachBenchInteraction(
@@ -204,6 +234,9 @@ export function attachBenchInteraction(
 ): void {
   let gesture: Drag | Pan | null = null;
   let gestureCount = 0;
+  const plane = (): Plane => hooks.plane?.() ?? 'y';
+  // What the bench shows: the setup as the plane in view sees it (same ids, that plane's heights).
+  const shown = (): Setup => projectToPlane(store.get().setup, plane());
 
   const local = (e: { clientX: number; clientY: number }): Pt => {
     const rect = canvas.getBoundingClientRect();
@@ -218,7 +251,7 @@ export function attachBenchInteraction(
     if (e.button !== 0) return;
     const [px, py] = local(e);
     const { setup, selectedId } = store.get();
-    const picked = pick(getView(), setup, px, py);
+    const picked = pick(getView(), shown(), px, py);
     if (picked?.kind === 'measurement') {
       store.select(picked.id);
       e.preventDefault();
@@ -232,7 +265,7 @@ export function attachBenchInteraction(
       const start = findElement(setup, id)!;
       const axis = e.altKey ? 'y' : 'z';
       gesture = { kind: 'element', id, axis, startPx: px, startPy: py, start, key: `drag:${id}:${++gestureCount}`, measureFrom };
-      canvas.style.cursor = axis === 'y' && heightOf(start) === null ? 'not-allowed' : 'grabbing';
+      canvas.style.cursor = axis === 'y' && heightOf(start, plane()) === null ? 'not-allowed' : 'grabbing';
     } else {
       gesture = { kind: 'pan', lastPx: px, lastPy: py, downPx: px, downPy: py, moved: false };
     }
@@ -268,21 +301,22 @@ export function attachBenchInteraction(
         value = e.shiftKey ? Math.round(raw) : roundToPixel(raw, 1 / pxPerMmZ(view));
         if (!Number.isFinite(value) || value === current.z) return;
       } else {
-        const startY = heightOf(drag.start);
+        const startY = heightOf(drag.start, plane());
         if (startY === null) return;
         const raw = startY - (py - drag.startPy) / pxPerMmY(view);
         value = roundToPixel(raw, 1 / pxPerMmY(view));
-        if (!Number.isFinite(value) || value === heightOf(current)) return;
+        if (!Number.isFinite(value) || value === heightOf(current, plane())) return;
       }
+      const dragPlane = plane();
       store.apply(
-        (s) => updateElement(s, drag.id, (item) => moved(item, drag.axis, value, drag.start)),
+        (s) => updateElement(s, drag.id, (item) => moved(item, drag.axis, value, drag.start, dragPlane)),
         `Move ${current.label || kindNames[current.kind]}`,
         { coalesce: drag.key },
       );
       reportHover(px, py, drag.id);
       return;
     }
-    const picked = pick(view, store.get().setup, px, py);
+    const picked = pick(view, shown(), px, py);
     canvas.style.cursor = picked?.kind === 'measurement' ? 'pointer' : picked ? 'grab' : '';
     reportHover(px, py, picked?.kind === 'element' ? picked.id : null);
   });
@@ -300,7 +334,7 @@ export function attachBenchInteraction(
     }
     gesture = null;
     canvas.releasePointerCapture?.(e.pointerId);
-    const picked = pick(getView(), store.get().setup, px, py);
+    const picked = pick(getView(), shown(), px, py);
     canvas.style.cursor = picked?.kind === 'measurement' ? 'pointer' : picked ? 'grab' : '';
     reportHover(px, py, picked?.kind === 'element' ? picked.id : null);
   };
@@ -318,14 +352,14 @@ export function attachBenchInteraction(
       // Browsers turn Shift+wheel into horizontal scrolling.
       const delta = (e.deltaY || e.deltaX) * (e.deltaMode === 1 ? WHEEL_LINE_PX : 1);
       setView(zoomAbout(getView(), px, py, Math.exp(-delta * WHEEL_ZOOM_PER_PX), e.shiftKey ? 'y' : 'both'));
-      reportHover(px, py, hitTest(getView(), store.get().setup, px, py));
+      reportHover(px, py, hitTest(getView(), shown(), px, py));
     },
     { passive: false },
   );
 
   canvas.addEventListener('dblclick', (e) => {
     const [px, py] = local(e);
-    if (!pick(getView(), store.get().setup, px, py)) hooks.onFit?.();
+    if (!pick(getView(), shown(), px, py)) hooks.onFit?.();
   });
 
   window.addEventListener('keydown', (e) => {

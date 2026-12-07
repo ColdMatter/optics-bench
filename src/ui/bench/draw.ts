@@ -3,7 +3,7 @@ import { flipPrescription, fromLocal, lensThickness, type Placement } from '../.
 import { opticExtent } from '../../engine/optic';
 import { slmPhaseGradient } from '../../engine/slm';
 import { sag } from '../../engine/surface';
-import type { CatalogueLens, GaussianTrace, Id, Measurement, Optic, Setup, SetupTrace, Slm, Source } from '../../engine/types';
+import type { CatalogueLens, GaussianTrace, Id, Measurement, Optic, Plane, Setup, SetupTrace, Slm, Source } from '../../engine/types';
 import { formatShort } from '../controls';
 import { findElement } from '../elements';
 import { isInfrared, wavelengthColour } from '../colours';
@@ -21,6 +21,12 @@ export interface DrawOptions {
   lightTheme?: boolean;
   /** Device pixels per CSS pixel; by default the canvas size over the view size. */
   pixelRatio?: number;
+  /** The plane drawn, which names the transverse scale bar; y by default. */
+  plane?: Plane;
+  /** The other plane's beams, drawn as dashed outlines, when the planes differ. */
+  otherGaussians?: GaussianTrace[];
+  /** Where the drawing starts in the canvas, in CSS pixels, for a strip of a stacked layout. */
+  topPx?: number;
 }
 
 interface Theme {
@@ -168,8 +174,20 @@ export function collimatedBarPx(view: View, s: Source & { kind: 'collimated' }):
   return atLeast(toScreen(view, ...a), toScreen(view, ...b), MIN_BAR_PX);
 }
 
-/** Screen-space segments of an aperture's two jaws, from the opening edges outwards. */
+/**
+ * Screen-space segments of an aperture's two jaws, from the opening edges outwards. An aperture open in
+ * this plane (a slit seen along its length) is one short tick about its centre instead.
+ */
 export function apertureJawsPx(view: View, o: Optic & { kind: 'aperture' }): [Pt, Pt][] {
+  if (!Number.isFinite(o.diameterMm)) {
+    const [x, centre] = toScreen(view, o.z, o.decentreMm);
+    return [
+      [
+        [x, centre - JAW_PX / 2],
+        [x, centre + JAW_PX / 2],
+      ],
+    ];
+  }
   const [x, top] = toScreen(view, o.z, o.decentreMm + o.diameterMm / 2);
   const bottom = toScreen(view, o.z, o.decentreMm - o.diameterMm / 2)[1];
   return [
@@ -278,8 +296,10 @@ function drawIdeal(ctx: CanvasRenderingContext2D, view: View, o: Optic & { kind:
   const [ux, uy] = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
   ctx.beginPath();
   segment(ctx, [a, b]);
-  // Converging lenses get outward heads (↕), diverging ones inward heads.
-  if (o.focalLengthMm > 0) {
+  // Converging lenses get outward heads (↕), diverging ones inward heads; one with no power in this plane, none.
+  if (!Number.isFinite(o.focalLengthMm)) {
+    // A plain line.
+  } else if (o.focalLengthMm > 0) {
     arrowHead(ctx, b, ux, uy);
     arrowHead(ctx, a, -ux, -uy);
   } else {
@@ -346,12 +366,15 @@ function drawSlm(ctx: CanvasRenderingContext2D, view: View, slm: Slm, theme: The
 }
 
 function drawAperture(ctx: CanvasRenderingContext2D, view: View, o: Optic & { kind: 'aperture' }, stroke: string) {
+  const open = !Number.isFinite(o.diameterMm);
   ctx.beginPath();
   for (const jaw of apertureJawsPx(view, o)) segment(ctx, jaw);
   ctx.strokeStyle = stroke;
-  ctx.lineWidth = 3.5;
+  ctx.lineWidth = open ? 1.25 : 3.5;
   ctx.lineCap = 'butt';
+  if (open) ctx.setLineDash([3, 3]);
   ctx.stroke();
+  ctx.setLineDash([]);
 }
 
 function drawScreen(ctx: CanvasRenderingContext2D, view: View, o: Optic & { kind: 'screen' }, stroke: string) {
@@ -565,26 +588,31 @@ function drawRays(ctx: CanvasRenderingContext2D, view: View, trace: SetupTrace) 
   ctx.globalAlpha = 1;
 }
 
-function drawGaussian(ctx: CanvasRenderingContext2D, view: View, g: GaussianTrace) {
+/** A beam's envelope and centre line; `outline` draws only the envelope's edges, dashed (the other plane's beam). */
+function drawGaussian(ctx: CanvasRenderingContext2D, view: View, g: GaussianTrace, outline = false) {
   const colour = wavelengthColour(g.wavelengthNm);
   const upper: Pt[] = [];
   const lower: Pt[] = [];
   const flush = () => {
     if (upper.length > 1) {
-      ctx.beginPath();
-      ctx.moveTo(upper[0]![0], upper[0]![1]);
-      for (const [x, y] of upper) ctx.lineTo(x, y);
-      for (const [x, y] of [...lower].reverse()) ctx.lineTo(x, y);
-      ctx.closePath();
-      ctx.globalAlpha = 0.18;
-      ctx.fillStyle = colour;
-      ctx.fill();
+      if (!outline) {
+        ctx.beginPath();
+        ctx.moveTo(upper[0]![0], upper[0]![1]);
+        for (const [x, y] of upper) ctx.lineTo(x, y);
+        for (const [x, y] of [...lower].reverse()) ctx.lineTo(x, y);
+        ctx.closePath();
+        ctx.globalAlpha = 0.18;
+        ctx.fillStyle = colour;
+        ctx.fill();
+      }
       ctx.beginPath();
       for (const edge of [upper, lower]) edge.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
-      ctx.globalAlpha = 0.55;
+      ctx.globalAlpha = outline ? 0.7 : 0.55;
       ctx.strokeStyle = colour;
       ctx.lineWidth = 1;
+      if (outline) ctx.setLineDash([4, 3]);
       ctx.stroke();
+      ctx.setLineDash([]);
     }
     upper.length = 0;
     lower.length = 0;
@@ -608,6 +636,10 @@ function drawGaussian(ctx: CanvasRenderingContext2D, view: View, g: GaussianTrac
       lower.push(toScreen(view, z, y - w));
     }
     flush();
+  }
+  if (outline) {
+    ctx.globalAlpha = 1;
+    return;
   }
   ctx.globalAlpha = 0.95;
   ctx.beginPath();
@@ -639,7 +671,7 @@ function haloText(ctx: CanvasRenderingContext2D, text: string, x: number, y: num
   ctx.fillText(text, x, y);
 }
 
-function drawScaleBars(ctx: CanvasRenderingContext2D, view: View, theme: Theme) {
+function drawScaleBars(ctx: CanvasRenderingContext2D, view: View, theme: Theme, plane: Plane) {
   const zMm = niceLength(110 / pxPerMmZ(view));
   const yMm = niceLength(64 / pxPerMmY(view));
   const zPx = zMm * pxPerMmZ(view);
@@ -666,7 +698,7 @@ function drawScaleBars(ctx: CanvasRenderingContext2D, view: View, theme: Theme) 
   haloText(ctx, `z ${formatLength(zMm)}`, x0 + zPx / 2, y0 + 4, theme);
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
-  haloText(ctx, `y ${formatLength(yMm)}`, x0 + 5, y0 - yPx / 2, theme);
+  haloText(ctx, `${plane} ${formatLength(yMm)}`, x0 + 5, y0 - yPx / 2, theme);
 }
 
 function drawLegend(ctx: CanvasRenderingContext2D, view: View, setup: Setup, theme: Theme) {
@@ -745,9 +777,16 @@ export function drawBench(
 ): void {
   const theme = opts.lightTheme ? LIGHT_THEME : readTheme(ctx.canvas);
   const scale = opts.pixelRatio ?? ctx.canvas.width / view.widthPx;
+  const topPx = opts.topPx ?? 0;
+  // A strip clears and clips to its own band; a whole-canvas drawing clears the canvas.
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  if (opts.topPx === undefined) ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  else ctx.clearRect(0, topPx * scale, ctx.canvas.width, view.heightPx * scale);
+  ctx.save();
+  ctx.setTransform(scale, 0, 0, scale, 0, topPx * scale);
+  ctx.beginPath();
+  ctx.rect(0, 0, view.widthPx, view.heightPx);
+  ctx.clip();
 
   const { setup, selectedId } = state;
   const warned = warnedIds(trace);
@@ -760,12 +799,16 @@ export function drawBench(
     if (item.id === selectedId) halo(ctx, view, item, theme.accent, 0.3);
     else if (item.id === opts.hoverId) halo(ctx, view, item, theme.accent, 0.14);
   }
-  if (opts.showGaussian) for (const g of gaussians) drawGaussian(ctx, view, g);
+  if (opts.showGaussian) {
+    for (const g of opts.otherGaussians ?? []) drawGaussian(ctx, view, g, true);
+    for (const g of gaussians) drawGaussian(ctx, view, g);
+  }
   for (const o of setup.optics) drawOptic(ctx, view, o, theme, strokeFor(o.id));
   if (opts.showRays) drawRays(ctx, view, trace);
   for (const s of setup.sources) drawSource(ctx, view, s, theme.text);
   drawMeasurements(ctx, measurementMarks(view, setup), theme, selectedId);
   for (const item of items) drawLabel(ctx, view, item, theme, item.id === selectedId);
   drawLegend(ctx, view, setup, theme);
-  drawScaleBars(ctx, view, theme);
+  drawScaleBars(ctx, view, theme, opts.plane ?? 'y');
+  ctx.restore();
 }

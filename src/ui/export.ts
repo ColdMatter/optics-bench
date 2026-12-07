@@ -1,5 +1,5 @@
 /** Exports: the bench as SVG or PNG, and the elements and readouts tables as CSV or Markdown. */
-import type { GaussianTrace, SetupTrace } from '../engine/types';
+import type { GaussianTrace, Plane, SetupTrace } from '../engine/types';
 import { drawBench } from './bench/draw';
 import { SvgContext } from './bench/svg';
 import type { View } from './bench/view';
@@ -78,6 +78,8 @@ interface BenchPicture {
   gaussians: GaussianTrace[];
   showRays: boolean;
   showGaussian: boolean;
+  plane?: Plane;
+  otherGaussians?: GaussianTrace[];
 }
 
 const EXPORT_BACKGROUND = '#ffffff';
@@ -91,6 +93,8 @@ function drawPicture(ctx: CanvasRenderingContext2D, pixelRatio: number, p: Bench
     hoverId: null,
     lightTheme: true,
     pixelRatio,
+    plane: p.plane ?? 'y',
+    otherGaussians: p.otherGaussians ?? [],
   });
 }
 

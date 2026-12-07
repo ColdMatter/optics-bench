@@ -47,14 +47,23 @@ Use the [hosted copy](https://coldmatter.github.io/optics-bench/), which is rebu
 | Shift + wheel | Zoom y only |
 | Drag empty space | Pan |
 | Drag an element | Move it along z (hold Shift as well to snap to whole mm) |
-| Alt + drag an element | Move its y / decentre |
+| Alt + drag an element | Move its y / decentre, in the plane you grab it in |
 | Click | Select (empty space clears the selection) |
 | Shift + click another element | Add a dimension arrow from the selected element to it, labelled with the distance in z between their `z` values (vertex to vertex for lenses). Arrows are saved with the setup and follow the elements as they move |
 | Click an arrow or its label, then Delete | Remove that arrow (deleting an element also removes its arrows) |
 | Double-click empty space, or **Fit** | Fit everything in view |
-| Hover | Shows z, y and w(z) of each Gaussian beam at the cursor |
+| Hover | Shows z, y and w(z) of each Gaussian beam at the cursor (w_y and w_x once the planes differ) |
 | Delete | Remove the selected element or arrow |
 | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y | Undo / redo (⌘ on a Mac) |
+
+**View** in the toolbar picks how the bench shows the two planes. A setup models the vertical (y) and horizontal (x) planes; until something differs between them (an elliptical beam, a cylindrical lens, a slit, anything decentred in x), both look the same.
+
+- **Side · y**: the side view, the y plane, as the app has always drawn it.
+- **Top · x**: the top view, the x plane.
+- **Stacked**: the side view above the top view, on one z axis.
+- **Split**: the y plane above the axis and the x plane below it, mirrored, so a beam's two widths sit face to face. It draws beams only, not rays.
+
+In a single-plane view the other plane's beams are drawn as dashed outlines. The choice is remembered.
 
 Every value can also be typed into the elements table or the properties panel. Editing in one place updates the others. The table's **Δz** column gives each element's distance in z from the row above it.
 

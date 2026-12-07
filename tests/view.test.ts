@@ -4,6 +4,8 @@ import { measurementMarks } from '../src/ui/bench/draw';
 import { traceGaussians } from '../src/engine/gaussian';
 import { fitAll, pan, toScreen, toWorld, zoomAbout, type View } from '../src/ui/bench/view';
 import { catalogue } from '../src/ui/elements';
+import { readViewMode, saveViewMode, stripAt, stripsFor, VIEW_MODE_KEY } from '../src/ui/bench/layout';
+import { projectToPlane } from '../src/engine/planes';
 import { traceSetup } from '../src/engine/trace';
 import type { Setup } from '../src/engine/types';
 
@@ -185,5 +187,72 @@ describe('hover readout', () => {
     const lines = linesAt(beam(0.1), 150);
     expect(lines[1]).toMatch(/\(unreliable: clipped\)$/);
     expect(lines.at(-1)).toBe('Tangential (meridional) rays only — sagittal focus not computed');
+  });
+});
+
+describe('two planes', () => {
+  const memory = (): Storage => {
+    const data = new Map<string, string>();
+    return {
+      getItem: (k) => data.get(k) ?? null,
+      setItem: (k, v) => void data.set(k, v),
+      removeItem: (k) => void data.delete(k),
+      clear: () => data.clear(),
+      key: () => null,
+      get length() {
+        return data.size;
+      },
+    };
+  };
+
+  test('view mode is remembered', () => {
+    const storage = memory();
+    expect(readViewMode(storage)).toBe('y');
+    saveViewMode('stacked', storage);
+    expect(storage.getItem(VIEW_MODE_KEY)).toBe('stacked');
+    expect(readViewMode(storage)).toBe('stacked');
+    storage.setItem(VIEW_MODE_KEY, 'sideways');
+    expect(readViewMode(storage)).toBe('y');
+    const throwing = { ...storage, getItem: () => { throw new Error('denied'); } } as Storage;
+    expect(readViewMode(throwing)).toBe('y');
+    expect(() => saveViewMode('x', { ...storage, setItem: () => { throw new Error('full'); } } as Storage)).not.toThrow();
+  });
+
+  test('stripsFor', () => {
+    const views = { y: view, x: { ...view, zMin: 0, zMax: 100, yMin: -1, yMax: 1 } };
+    const [single] = stripsFor('y', views, 800, 400);
+    expect(stripsFor('y', views, 800, 400)).toHaveLength(1);
+    expect(single!.plane).toBe('y');
+    expect([single!.topPx, single!.view.widthPx, single!.view.heightPx]).toEqual([0, 800, 400]);
+    expect(stripsFor('x', views, 800, 400)[0]!.plane).toBe('x');
+
+    const stacked = stripsFor('stacked', views, 800, 401);
+    expect(stacked.map((st) => st.plane)).toEqual(['y', 'x']);
+    expect(stacked.map((st) => st.topPx)).toEqual([0, 200]);
+    expect(stacked.map((st) => st.view.heightPx)).toEqual([200, 200]);
+    expect(stacked[1]!.view.zMin).toBe(stacked[0]!.view.zMin);
+    expect(stacked[1]!.view.zMax).toBe(stacked[0]!.view.zMax);
+    expect(stripAt(stacked, 50).plane).toBe('y');
+    expect(stripAt(stacked, 250).plane).toBe('x');
+    expect(stripAt(stacked, 9999).plane).toBe('x');
+
+    const split = stripsFor('split', views, 800, 400);
+    expect(split.map((st) => st.plane)).toEqual(['split']);
+  });
+
+  test('hover shows both planes when they differ', () => {
+    const s: Setup = {
+      version: 1,
+      sources: [{ kind: 'gaussian', id: 'g', label: 'S1', z: 0, y: 0, wavelengthsNm: [780], angleDeg: 0, waistRadiusMm: 1, waistZ: 0, m2: 1, xPlane: { waistRadiusMm: 0.3 } }],
+      optics: [],
+      glasses: {},
+    };
+    const traced = (plane: 'x' | 'y') => {
+      const p = projectToPlane(s, plane);
+      return traceGaussians(p, traceSetup(p).endZ);
+    };
+    const state = { setup: projectToPlane(s, 'x'), selectedId: null };
+    const lines = hoverLines(state, traced('x'), 0, 0.5, 'x', traced('y'));
+    expect(lines).toEqual(['z 0.00 mm   x 0.500 mm', 'S1 780 nm: w_y = 1.000 mm, w_x = 300 µm']);
   });
 });
