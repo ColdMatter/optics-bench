@@ -79,3 +79,13 @@ def test_round_at_matches_engine():
 def test_bad_plane():
     with pytest.raises(ValueError, match="plane"):
         _elliptical().beam_radius("g", 0, plane="z")
+
+
+def test_plot_draws_a_slit_open_in_the_plotted_plane():
+    import matplotlib
+
+    matplotlib.use("Agg")
+    slit = {"kind": "aperture", "id": "s", "label": "Slit", "z": 60, "decentreMm": 0, "diameterMm": {"x": 0.5, "y": None}}
+    setup = Setup({**_elliptical().to_dict(), "optics": [*_elliptical().to_dict()["optics"], slit]})
+    for plane in ("y", "x"):
+        setup.plot(plane=plane)
